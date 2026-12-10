@@ -792,8 +792,9 @@ logical function DBEMT_TEST12(errStat, errMsg)
    end if
    u(2)%element = u(1)%element
 
-   ! Continuous-state count: numNodes*numBlades*4 (vind_1 and vind, axial+tangential)
-   if ( p%lin_nx /= InitInp%numNodes*InitInp%numBlades*4 ) DBEMT_TEST12 = .false.
+   ! Continuous-state count: numNodes*numBlades*2 (axial lag states vind(1), vind_1(1)).
+   ! Tangential induction is quasi-steady feed-through and carries no lag state slot.
+   if ( p%lin_nx /= InitInp%numNodes*InitInp%numBlades*2 ) DBEMT_TEST12 = .false.
 
    u(1)%element(1,1)%vind_s(1) = 10.0_ReKi
    u(1)%element(1,1)%vind_s(2) =  2.0_ReKi

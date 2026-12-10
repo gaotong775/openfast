@@ -217,7 +217,10 @@ subroutine DBEMT_Init( InitInp, u, p, x, OtherState, m, Interval, InitOut, ErrSt
             end if
       end do
 
-      p%lin_nx = p%numNodes*p%numBlades*4 ! vind and vind_1
+      ! Tangential/swirl induction (indx=2) is a quasi-steady algebraic feed-through;
+      ! it carries no lag state and therefore occupies no linearization state slot.
+      ! Only the axial lag states vind(1), vind_1(1) are linearized.
+      p%lin_nx = p%numNodes*p%numBlades*2
    else
       p%lin_nx = 0
    end if

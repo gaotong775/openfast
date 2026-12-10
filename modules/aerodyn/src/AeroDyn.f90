@@ -6077,27 +6077,25 @@ subroutine AD_InitVars(iR, u, p, x, z, OtherState, y, m, InitOut, InputFileData,
    allocate(InitOut%Vars%x(0))
 
    ! DBEMT
-   if (p%BEMT%DBEMT%lin_nx/2 > 0) then
+   if (p%BEMT%DBEMT%lin_nx > 0) then
       do j = 1, p%NumBlades
          do i = 1, p%NumBlNds
             call MV_AddVar(InitOut%Vars%x, "DBEMT%Element%vind", FieldScalar, &
                            DatLoc(AD_x_BEMT_DBEMT_element_vind, i, j), &
-                           Num=2, &
+                           Num=1, iAry=1, &
                            Flags=ior(VF_DerivOrder2, VF_RotFrame), &
                            Perturb=Perturb, &
-                           LinNames=[DBEMTLinName(j, i, "axial", .false.), &
-                                     DBEMTLinName(j, i, "tangential", .false.)])
+                           LinNames=[DBEMTLinName(j, i, "axial", .false.)])
          end do
       end do
       do j = 1, p%NumBlades
          do i = 1, p%NumBlNds
             call MV_AddVar(InitOut%Vars%x, "DBEMT%Element%vind_1", FieldScalar, &
                            DatLoc(AD_x_BEMT_DBEMT_element_vind_1, i, j), &
-                           Num=2, &
+                           Num=1, iAry=1, &
                            Flags=ior(VF_DerivOrder2, VF_RotFrame), &
                            Perturb=Perturb, &
-                           LinNames=[DBEMTLinName(j, i, "axial", .true.), &
-                                     DBEMTLinName(j, i, "tangential", .true.)])
+                           LinNames=[DBEMTLinName(j, i, "axial", .true.)])
          end do
       end do
    end if
@@ -7147,15 +7145,17 @@ SUBROUTINE Compute_dX(p, x_p, x_m, delta_p, delta_m, dX)
    
       do j=1,size(x_p%BEMT%DBEMT%element,2) ! number of blades
          do i=1,size(x_p%BEMT%DBEMT%element,1) ! number of nodes per blade
-            dX(indx_first:indx_first+1) = x_p%BEMT%DBEMT%element(i,j)%vind - x_m%BEMT%DBEMT%element(i,j)%vind
-            indx_first = indx_first + size(x_p%BEMT%DBEMT%element(i,j)%vind) !+= 2
+            ! Only the axial lag component (indx=1) occupies a linearization slot;
+            ! tangential (indx=2) is quasi-steady feed-through.
+            dX(indx_first) = x_p%BEMT%DBEMT%element(i,j)%vind(1) - x_m%BEMT%DBEMT%element(i,j)%vind(1)
+            indx_first = indx_first + 1
          end do
       end do
    
       do j=1,size(x_p%BEMT%DBEMT%element,2) ! number of blades
          do i=1,size(x_p%BEMT%DBEMT%element,1) ! number of nodes per blade
-            dX(indx_first:indx_first+1) = x_p%BEMT%DBEMT%element(i,j)%vind_1 - x_m%BEMT%DBEMT%element(i,j)%vind_1
-            indx_first = indx_first + size(x_p%BEMT%DBEMT%element(i,j)%vind_1) !+=2
+            dX(indx_first) = x_p%BEMT%DBEMT%element(i,j)%vind_1(1) - x_m%BEMT%DBEMT%element(i,j)%vind_1(1)
+            indx_first = indx_first + 1
          end do
       end do
       
