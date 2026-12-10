@@ -80,7 +80,8 @@ IMPLICIT NONE
     INTEGER(IntKi), PUBLIC, PARAMETER  :: Module_SED                       = 21      ! Simplified-ElastoDyn [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: Module_SlD                       = 22      ! SoilDyn [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: NumModules                       = 22      ! The number of modules available in FAST [-]
-    INTEGER(IntKi), PUBLIC, PARAMETER  :: MaxBladesBD                      = 3      ! Maximum number of blades allowed on a turbine [-]
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: MaxBladesBD                      = 8      ! Allocated capacity for the BD blade file list per rotor (A3 envelope 1..8); per-instance mapping follows RotNumBld(iR) [-]
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: MaxBladesBD_Legacy              = 3      ! Number of BD blade-file entries enumerated in the legacy primary file (backward compatibility; a per-rotor dynamic list driven by RotNumBld arrives with the B7 RotorConfig) [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: IceD_MaxLegs                     = 4      ! because I don't know how many legs there are before calling IceD_Init and I don't want to copy the data because of sibling mesh issues, I'm going to allocate IceD based on this number [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: SS_Indx_Pitch                    = 1      ! pitch [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: SS_Indx_TSR                      = 2      ! TSR [-]
@@ -137,6 +138,16 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: numIceLegs = 0_IntKi      !< number of suport-structure legs in contact with ice (IceDyn coupling) [-]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: RotNumBld      !< number of blades in each rotor [-]
     LOGICAL , DIMENSION(:), ALLOCATABLE  :: MirrorRotor      !< Array of flags indicating if rotor rotation should be mirrored (true=mirror) [-]
+    ! B7 RotorConfig skeleton: per-rotor configuration slots (direction sign, initial azimuth, reference pose).
+    ! File attachment (EDFile/BDBldFile/ServoFile) and blade count (RotNumBld) already follow NRotors;
+    ! explicit main-file override of azimuth/pose and module-side dispatch land with F3/F5.
+    INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: RotDirAry      !< per-rotor direction sign s ∈ {+1,-1} (A3: +1 right-hand about e_shaft); derived from MirrorRotor [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE       :: RotAzimInit    !< per-rotor initial azimuth for blade 1 [rad]
+    REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE     :: RotorRefPos    !< per-rotor reference position (3,NRotors) [m]
+    ! F59 explicit rotor block: glue-provided overrides (sentinel = fall back to MirrorRotor / subfile).
+    INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: SpinDirAry     !< explicit per-rotor direction s ∈ {+1,-1}; 0 sentinel = derive from MirrorRotor [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE       :: RotSpeedMagAry !< per-rotor speed magnitude |Ω| [rad/s]; 0 sentinel = use ED subfile [-]
+    REAL(ReKi) , DIMENSION(:,:,:), ALLOCATABLE  :: RotorRefDCM    !< per-rotor hub orientation DCM, column-stored (3,3,NRotors) [-]
     INTEGER(IntKi)  :: NumBD = 0_IntKi      !< number of BeamDyn instances [-]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: BDRotMap      !< array mapping BeamDyn instance to rotor number [-]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: BDBldMap      !< array mapping BeamDyn instance to blade number [-]
@@ -234,8 +245,9 @@ IMPLICIT NONE
     REAL(R8Ki)  :: tolerSquared = 0.0_R8Ki      !< Convergence tolerance for nonlinear solve residual equation [>0] squared [(-)]
     INTEGER(IntKi)  :: NumSSCases = 0_IntKi      !< Number of cases for steady-state solver generation [>0] [(-)]
     INTEGER(IntKi)  :: WindSpeedOrTSR = 0_IntKi      !< Choice of swept parameter (switch) { 1:wind speed; 2: TSR } [(-)]
-    REAL(ReKi)  :: RotSpeedInit = 0.0_ReKi      !< Initial rotor speed for steady-state solve [>0] [(rad/s)]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: RotSpeed      !< List of rotor speeds for steady-state solve [>0] [(rad/s)]
+    REAL(ReKi)  :: RotSpeedInit = 0.0_ReKi      !< Initial rotor speed magnitude for steady-state solve [>=0] [(rad/s)]
+    INTEGER(IntKi)  :: RotDir = 1_IntKi         !< Reserved rotor direction sign s ∈ {+1,-1} (A3 convention: +1 right-hand about e_shaft); +1 default. Explicit input parsing and kinematic application land in C6/F5 [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: RotSpeed      !< List of rotor speed magnitudes for steady-state solve [>=0] [(rad/s)]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: WS_TSR      !< List of WindSpeed or TSRs (depending on WindSpeedOrTSR setting) for aeromap generation [(m/s or -)]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: Pitch      !< List of pitch angles for aeromap generation [(rad)]
     INTEGER(IntKi)  :: GearBox_index = 0_IntKi      !< Index to gearbox rotation in state array (for steady-state calculations) [-]
@@ -554,8 +566,8 @@ IMPLICIT NONE
     REAL(ReKi)  :: ElecPwr = 0.0_ReKi      !< electric power input from Simulink/Labview [-]
     REAL(ReKi)  :: YawPosCom = 0.0_ReKi      !< yaw position command from Simulink/Labview [-]
     REAL(ReKi)  :: YawRateCom = 0.0_ReKi      !< yaw rate command from Simulink/Labview [-]
-    REAL(ReKi) , DIMENSION(1:3)  :: BlPitchCom = 0.0_ReKi      !< blade pitch commands from Simulink/Labview [rad]
-    REAL(ReKi) , DIMENSION(1:3)  :: BlAirfoilCom = 0.0_ReKi      !< blade airfoil commands from Simulink/Labview [-]
+    REAL(ReKi) , DIMENSION(1:8)  :: BlPitchCom = 0.0_ReKi      !< blade pitch commands from Simulink/Labview [rad] (F4 envelope 8, match FAST_Library.h MAXIMUM_BLADES)
+    REAL(ReKi) , DIMENSION(1:8)  :: BlAirfoilCom = 0.0_ReKi      !< blade airfoil commands from Simulink/Labview [-] (F4 envelope 8, match FAST_Library.h MAXIMUM_AFCTRL)
     REAL(ReKi)  :: HSSBrFrac = 0.0_ReKi      !< Fraction of full braking torque: 0 (off) <= HSSBrFrac <= 1 (full) from Simulink or LabVIEW [-]
     REAL(ReKi) , DIMENSION(1:20)  :: CableDeltaL = 0.0_ReKi      !< Cable control DeltaL [m]
     REAL(ReKi) , DIMENSION(1:20)  :: CableDeltaLdot = 0.0_ReKi      !< Cable control DeltaLdot [m/s]
@@ -1095,7 +1107,7 @@ subroutine FAST_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    integer(IntKi),  intent(in   ) :: CtrlCode
    integer(IntKi),  intent(  out) :: ErrStat
    character(*),    intent(  out) :: ErrMsg
-   integer(B4Ki)                  :: LB(2), UB(2)
+   integer(B4Ki)                  :: LB(3), UB(3)
    integer(IntKi)                 :: ErrStat2
    character(ErrMsgLen)           :: ErrMsg2
    character(*), parameter        :: RoutineName = 'FAST_CopyParam'
@@ -1131,6 +1143,78 @@ subroutine FAST_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
          end if
       end if
       DstParamData%MirrorRotor = SrcParamData%MirrorRotor
+   end if
+   if (allocated(SrcParamData%RotDirAry)) then
+      LB(1:1) = lbound(SrcParamData%RotDirAry)
+      UB(1:1) = ubound(SrcParamData%RotDirAry)
+      if (.not. allocated(DstParamData%RotDirAry)) then
+         allocate(DstParamData%RotDirAry(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%RotDirAry.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%RotDirAry = SrcParamData%RotDirAry
+   end if
+   if (allocated(SrcParamData%RotAzimInit)) then
+      LB(1:1) = lbound(SrcParamData%RotAzimInit)
+      UB(1:1) = ubound(SrcParamData%RotAzimInit)
+      if (.not. allocated(DstParamData%RotAzimInit)) then
+         allocate(DstParamData%RotAzimInit(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%RotAzimInit.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%RotAzimInit = SrcParamData%RotAzimInit
+   end if
+   if (allocated(SrcParamData%RotorRefPos)) then
+      LB(1:2) = lbound(SrcParamData%RotorRefPos)
+      UB(1:2) = ubound(SrcParamData%RotorRefPos)
+      if (.not. allocated(DstParamData%RotorRefPos)) then
+         allocate(DstParamData%RotorRefPos(LB(1):UB(1),LB(2):UB(2)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%RotorRefPos.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%RotorRefPos = SrcParamData%RotorRefPos
+   end if
+   if (allocated(SrcParamData%SpinDirAry)) then
+      LB(1:1) = lbound(SrcParamData%SpinDirAry)
+      UB(1:1) = ubound(SrcParamData%SpinDirAry)
+      if (.not. allocated(DstParamData%SpinDirAry)) then
+         allocate(DstParamData%SpinDirAry(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%SpinDirAry.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%SpinDirAry = SrcParamData%SpinDirAry
+   end if
+   if (allocated(SrcParamData%RotSpeedMagAry)) then
+      LB(1:1) = lbound(SrcParamData%RotSpeedMagAry)
+      UB(1:1) = ubound(SrcParamData%RotSpeedMagAry)
+      if (.not. allocated(DstParamData%RotSpeedMagAry)) then
+         allocate(DstParamData%RotSpeedMagAry(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%RotSpeedMagAry.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%RotSpeedMagAry = SrcParamData%RotSpeedMagAry
+   end if
+   if (allocated(SrcParamData%RotorRefDCM)) then
+      LB(1:3) = lbound(SrcParamData%RotorRefDCM)
+      UB(1:3) = ubound(SrcParamData%RotorRefDCM)
+      if (.not. allocated(DstParamData%RotorRefDCM)) then
+         allocate(DstParamData%RotorRefDCM(LB(1):UB(1),LB(2):UB(2),LB(3):UB(3)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%RotorRefDCM.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%RotorRefDCM = SrcParamData%RotorRefDCM
    end if
    DstParamData%NumBD = SrcParamData%NumBD
    if (allocated(SrcParamData%BDRotMap)) then
@@ -1287,6 +1371,7 @@ subroutine FAST_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%NumSSCases = SrcParamData%NumSSCases
    DstParamData%WindSpeedOrTSR = SrcParamData%WindSpeedOrTSR
    DstParamData%RotSpeedInit = SrcParamData%RotSpeedInit
+   DstParamData%RotDir = SrcParamData%RotDir
    if (allocated(SrcParamData%RotSpeed)) then
       LB(1:1) = lbound(SrcParamData%RotSpeed)
       UB(1:1) = ubound(SrcParamData%RotSpeed)
@@ -1341,6 +1426,24 @@ subroutine FAST_DestroyParam(ParamData, ErrStat, ErrMsg)
    if (allocated(ParamData%MirrorRotor)) then
       deallocate(ParamData%MirrorRotor)
    end if
+   if (allocated(ParamData%RotDirAry)) then
+      deallocate(ParamData%RotDirAry)
+   end if
+   if (allocated(ParamData%RotAzimInit)) then
+      deallocate(ParamData%RotAzimInit)
+   end if
+   if (allocated(ParamData%RotorRefPos)) then
+      deallocate(ParamData%RotorRefPos)
+   end if
+   if (allocated(ParamData%SpinDirAry)) then
+      deallocate(ParamData%SpinDirAry)
+   end if
+   if (allocated(ParamData%RotSpeedMagAry)) then
+      deallocate(ParamData%RotSpeedMagAry)
+   end if
+   if (allocated(ParamData%RotorRefDCM)) then
+      deallocate(ParamData%RotorRefDCM)
+   end if
    if (allocated(ParamData%BDRotMap)) then
       deallocate(ParamData%BDRotMap)
    end if
@@ -1383,6 +1486,12 @@ subroutine FAST_PackParam(RF, Indata)
    call RegPack(RF, InData%numIceLegs)
    call RegPackAlloc(RF, InData%RotNumBld)
    call RegPackAlloc(RF, InData%MirrorRotor)
+   call RegPackAlloc(RF, InData%RotDirAry)
+   call RegPackAlloc(RF, InData%RotAzimInit)
+   call RegPackAlloc(RF, InData%RotorRefPos)
+   call RegPackAlloc(RF, InData%SpinDirAry)
+   call RegPackAlloc(RF, InData%RotSpeedMagAry)
+   call RegPackAlloc(RF, InData%RotorRefDCM)
    call RegPack(RF, InData%NumBD)
    call RegPackAlloc(RF, InData%BDRotMap)
    call RegPackAlloc(RF, InData%BDBldMap)
@@ -1481,6 +1590,7 @@ subroutine FAST_PackParam(RF, Indata)
    call RegPack(RF, InData%NumSSCases)
    call RegPack(RF, InData%WindSpeedOrTSR)
    call RegPack(RF, InData%RotSpeedInit)
+   call RegPack(RF, InData%RotDir)
    call RegPackAlloc(RF, InData%RotSpeed)
    call RegPackAlloc(RF, InData%WS_TSR)
    call RegPackAlloc(RF, InData%Pitch)
@@ -1505,6 +1615,12 @@ subroutine FAST_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%numIceLegs); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%RotNumBld); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%MirrorRotor); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%RotDirAry); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%RotAzimInit); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%RotorRefPos); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%SpinDirAry); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%RotSpeedMagAry); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%RotorRefDCM); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%NumBD); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BDRotMap); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BDBldMap); if (RegCheckErr(RF, RoutineName)) return
@@ -1603,6 +1719,7 @@ subroutine FAST_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%NumSSCases); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%WindSpeedOrTSR); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%RotSpeedInit); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%RotDir); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%RotSpeed); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%WS_TSR); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%Pitch); if (RegCheckErr(RF, RoutineName)) return

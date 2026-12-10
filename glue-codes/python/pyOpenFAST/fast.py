@@ -123,6 +123,17 @@ class FastLibAPI(OpenFASTInterfaceType):
         ]
         self.FAST_HubPosition.restype = c_int
 
+        self.FAST_SetRotorInput.argtypes = [
+            POINTER(c_int),         # iTurb IN
+            POINTER(c_int),         # iRotor IN (0-based)
+            POINTER(c_double),      # GenTrq IN [N-m]
+            POINTER(c_double),      # BlPitchCom IN [rad], length nBlade
+            POINTER(c_int),         # nBlade IN
+            POINTER(c_int),         # ErrStat_c OUT
+            POINTER(c_char)          # ErrMsg_c OUT
+        ]
+        self.FAST_SetRotorInput.restype = None
+
 
     def init(self) -> None:
         _error_status = c_int(0)
@@ -284,3 +295,40 @@ class FastLibAPI(OpenFASTInterfaceType):
             raise RuntimeError(f"Error {_error_status.value}: {_error_message.value}")
 
         return absolute_position, rotational_velocity, orientation_dcm
+
+    def set_rotor_input(self, i_rotor, gen_trq, blade_pitch, n_blades=None):
+        """#115: per-rotor ED control inputs.
+
+        i_rotor : 1-based rotor index.
+        gen_trq : generator torque [N-m].
+        blade_pitch : scalar (all blades commanded equally) or sequence [rad].
+        n_blades : required when blade_pitch is a scalar; number of blades.
+
+        Returns (err_stat, err_msg).
+        """
+        _error_status = c_int(0)
+        _error_message = create_string_buffer(self.IntfStrLen)
+
+        if isinstance(blade_pitch, (int, float)):
+            n = n_blades if n_blades is not None else 3
+            pitch = [float(blade_pitch)] * n
+        else:
+            pitch = [float(x) for x in blade_pitch]
+            n = len(pitch)
+        pitch_arr = (c_double * n)(*pitch)
+        irot = c_int(i_rotor - 1)
+        q = c_double(gen_trq)
+        nb = c_int(n)
+
+        self.FAST_SetRotorInput(
+            byref(self.i_turb), byref(irot), byref(q), pitch_arr, byref(nb),
+            byref(_error_status), _error_message
+        )
+        return _error_status.value, _error_message.value.decode()
+
+    def output_channel_index(self, channel_name) -> int:
+        return self.output_channel_names.index(channel_name)
+
+    def read_output(self, channel_name, step=-1) -> float:
+        """Read one output channel value at the given output step (default last)."""
+        return float(self.output_values[step, self.output_channel_index(channel_name)])

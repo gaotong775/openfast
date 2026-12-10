@@ -67,7 +67,7 @@ param	^	-	INTEGER	Module_SED 	-	21	-	"Simplified-ElastoDyn" -
 param	^	-	INTEGER	Module_SlD	-	22	-	"SoilDyn"	-
 param	^	-	INTEGER	NumModules	-	22	-	"The number of modules available in FAST"	-
 # Other Constants
-param	^	-	INTEGER	MaxBladesBD	-	3	-	"Maximum number of blades allowed on a turbine"	-
+param	^	-	INTEGER	MaxBladesBD	-	8	-	"Allocated capacity for BD blade file list per rotor (A3 envelope 1..8)"	-
 param	^	-	INTEGER	IceD_MaxLegs	-	4	-	"because I don't know how many legs there are before calling IceD_Init and I don't want to copy the data because of sibling mesh issues, I'm going to allocate IceD based on this number"	-
 # Constants for steady-state solve (indices for output channels)
 param	^	-	INTEGER	SS_Indx_Pitch	-	1	-	"pitch"	-
@@ -231,8 +231,9 @@ typedef	^	FAST_ParameterType	IntKi	NumBl_Lin	-	-	-	"number of blades in the jaco
 typedef	^	FAST_ParameterType	R8Ki	tolerSquared	-	-	-	"Convergence tolerance for nonlinear solve residual equation [>0] squared"	"(-)"
 typedef	^	FAST_ParameterType	IntKi	NumSSCases	-	-	-	"Number of cases for steady-state solver generation [>0]"	"(-)"
 typedef	^	FAST_ParameterType	IntKi	WindSpeedOrTSR	-	-	-	"Choice of swept parameter (switch) { 1:wind speed; 2: TSR }"	"(-)"
-typedef	^	FAST_ParameterType	ReKi	RotSpeedInit	-	-	-	"Initial rotor speed for steady-state solve [>0]"	"(rad/s)"
-typedef	^	FAST_ParameterType	ReKi	RotSpeed	{:}	-	-	"List of rotor speeds for steady-state solve [>0]"	"(rad/s)"
+typedef	^	FAST_ParameterType	ReKi	RotSpeedInit	-	-	-	"Initial rotor speed magnitude for steady-state solve [>=0]"	"(rad/s)"
+typedef	^	FAST_ParameterType	IntKi	RotDir	-	-	-	"Reserved rotor direction sign s (+1 right-hand about e_shaft; -1 reverse)"	"-"
+typedef	^	FAST_ParameterType	ReKi	RotSpeed	{:}	-	-	"List of rotor speed magnitudes for steady-state solve [>=0]"	"(rad/s)"
 typedef	^	FAST_ParameterType	ReKi	WS_TSR	{:}	-	-	"List of WindSpeed or TSRs (depending on WindSpeedOrTSR setting) for aeromap generation"	"(m/s or -)"
 typedef	^	FAST_ParameterType	ReKi	Pitch	{:}	-	-	"List of pitch angles for aeromap generation"	"(rad)"
 typedef	^	FAST_ParameterType	IntKi	GearBox_index	-	-	-	"Index to gearbox rotation in state array (for steady-state calculations)"   -
@@ -514,8 +515,8 @@ typedef	FAST	FAST_ExternInputType	ReKi	GenTrq	-	-	-	"generator torque input from
 typedef	^	FAST_ExternInputType	ReKi	ElecPwr	-	-	-	"electric power input from Simulink/Labview"
 typedef	^	FAST_ExternInputType	ReKi	YawPosCom	-	-	2pi	"yaw position command from Simulink/Labview"
 typedef	^	FAST_ExternInputType	ReKi	YawRateCom	-	-	-	"yaw rate command from Simulink/Labview"
-typedef	^	FAST_ExternInputType	ReKi	BlPitchCom	3	-	2pi	"blade pitch commands from Simulink/Labview"	"rad"
-typedef	^	FAST_ExternInputType	ReKi	BlAirfoilCom	3	-	-	"blade airfoil commands from Simulink/Labview"	"-"
+typedef	^	FAST_ExternInputType	ReKi	BlPitchCom	8	-	2pi	"blade pitch commands from Simulink/Labview"	"rad"
+typedef	^	FAST_ExternInputType	ReKi	BlAirfoilCom	8	-	-	"blade airfoil commands from Simulink/Labview"	"-"
 typedef	^	FAST_ExternInputType	ReKi	HSSBrFrac	-	-	-	"Fraction of full braking torque: 0 (off) <= HSSBrFrac <= 1 (full) from Simulink or LabVIEW"
 typedef	^	FAST_ExternInputType	ReKi	CableDeltaL	{20}	-	-	"Cable control DeltaL"	m
 typedef	^	FAST_ExternInputType	ReKi	CableDeltaLdot	{20}	-	-	"Cable control DeltaLdot"	m/s

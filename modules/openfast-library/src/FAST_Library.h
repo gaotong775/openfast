@@ -61,8 +61,10 @@ EXTERNAL_ROUTINE void FAST_CreateCheckpoint(int * iTurb, const char *CheckpointR
 
 
 // make sure these parameters match with FAST_Library.f90 and NWTC_Base.f90
-#define MAXIMUM_BLADES 3
-#define MAXIMUM_AFCTRL 3
+// F4: blade/airfoil control envelope widened 3 -> 8 (A3 capacity). Positional
+// protocol; legacy 3-blade input arrays (length NumFixedInputsLegacy) are still accepted.
+#define MAXIMUM_BLADES 8
+#define MAXIMUM_AFCTRL 8
 #define MAXIMUM_CABLE_DELTAL 20
 #define MAXIMUM_CABLE_DELTALDOT 20
 #define MAXIMUM_OUTPUTS 4000
@@ -70,11 +72,17 @@ EXTERNAL_ROUTINE void FAST_CreateCheckpoint(int * iTurb, const char *CheckpointR
 #define MAXInitINPUTS 53
 
 #define NumFixedInputs  (2 + 2 + MAXIMUM_BLADES + 1 + MAXIMUM_AFCTRL + MAXIMUM_CABLE_DELTAL + MAXIMUM_CABLE_DELTALDOT)
-/* Fixed inputs list:
+/* Fixed inputs list (envelope 8 layout):
     1       Generator Torque (N-m)
     2       Electrical Power (W)
     3       Yaw pos (rad)
     4       Yaw rate (rad/s)
+    5-12    Blade 1-8 pitch angle (rad)
+    13      High speed shaft brake fraction (-)
+    14-21   Blade 1-8 Airfoil control (-)
+    22-41   Cable control channel 1-20 DeltaL (m)
+    42-61   Cable control channel 1-20 DeltaLDot (m/s)
+   Legacy 3-blade layout (still accepted):
     5-7     Blade 1-3 pitch angle (rad)
     8       High speed shaft brake fraction (-)
     9-11    Blade 1-3 Airfoil control (-)

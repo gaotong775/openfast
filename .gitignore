@@ -64,3 +64,8 @@ varcache
 # Python cache files
 openfast_io/dist/
 openfast_io/openfast_io/_version.py
+
+# Local dev diagnostics and backups (kept in project-root audit/, not in source tree)
+audit/
+*.bak
+*.preFC.bak

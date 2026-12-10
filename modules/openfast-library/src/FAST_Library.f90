@@ -38,7 +38,13 @@ MODULE FAST_Data
    INTEGER,        PARAMETER             :: IntfStrLen  = 1025       ! length of strings through the C interface
    INTEGER(IntKi), PARAMETER             :: MAXOUTPUTS = 4000        ! Maximum number of outputs
    INTEGER(IntKi), PARAMETER             :: MAXInitINPUTS = 53       ! Maximum number of initialization values from Simulink
-   INTEGER(IntKi), PARAMETER             :: NumFixedInputs = 51
+   ! F4: blade/airfoil control envelope widened 3 -> 8 (match FAST_Library.h MAXIMUM_BLADES/MAXIMUM_AFCTRL).
+   INTEGER(IntKi), PARAMETER             :: MaxBladesF4  = 8
+   INTEGER(IntKi), PARAMETER             :: MaxAfctrlF4   = 8
+   INTEGER(IntKi), PARAMETER             :: NumCableChan = 20
+   INTEGER(IntKi), PARAMETER             :: NumFixedInputs = 2+2+MaxBladesF4+1+MaxAfctrlF4+2*NumCableChan
+   ! Legacy 3-blade fixed-input length (pre-F4 positional protocol), still accepted by the C interface.
+   INTEGER(IntKi), PARAMETER             :: NumFixedInputsLegacy = 2+2+3+1+3+2*NumCableChan
    integer(IntKi), parameter, private    :: iED = 1
    
       ! Global (static) data:
@@ -307,7 +313,7 @@ subroutine FAST_Update(iTurb_c, NumInputs_c, NumOutputs_c, InputAry, OutputAry, 
       ErrMsg    = "FAST_Update:size of OutputAry is invalid or FAST has too many outputs."//C_NULL_CHAR
       ErrMsg_c  = TRANSFER( ErrMsg//C_NULL_CHAR, ErrMsg_c )
       RETURN
-   ELSEIF(  NumInputs_c /= NumFixedInputs .AND. NumInputs_c /= NumFixedInputs+3 ) THEN
+   ELSEIF(  NumInputs_c /= NumFixedInputs .AND. NumInputs_c /= NumFixedInputsLegacy .AND. NumInputs_c /= NumFixedInputs+3 ) THEN
       ErrStat_c = ErrID_Fatal
       ErrMsg    = "FAST_Update:size of InputAry is invalid."//C_NULL_CHAR
       ErrMsg_c  = TRANSFER( ErrMsg//C_NULL_CHAR, ErrMsg_c )
@@ -385,6 +391,151 @@ subroutine FAST_HubPosition(iTurb_c, AbsPosition_c, RotationalVel_c, Orientation
 
 end subroutine FAST_HubPosition
 !==================================================================================================================================
+!> F4: read-only per-turbine rotor count.
+subroutine FAST_GetNumRotors(iTurb_c, NumRotors_c, ErrStat_c, ErrMsg_c) BIND (C, NAME='FAST_GetNumRotors')
+   IMPLICIT NONE
+#ifndef IMPLICIT_DLLEXPORT
+!DEC$ ATTRIBUTES DLLEXPORT :: FAST_GetNumRotors
+!GCC$ ATTRIBUTES DLLEXPORT :: FAST_GetNumRotors
+#endif
+   INTEGER(C_INT),         INTENT(IN   ) :: iTurb_c      ! Turbine number, c indexing (starts at 0)
+   INTEGER(C_INT),         INTENT(  OUT) :: NumRotors_c
+   INTEGER(C_INT),         INTENT(  OUT) :: ErrStat_c
+   CHARACTER(KIND=C_CHAR), INTENT(  OUT) :: ErrMsg_c(IntfStrLen)
+   integer(IntKi)                        :: iTurb
+
+   ErrStat_c = ErrID_None
+   ErrMsg = C_NULL_CHAR
+   NumRotors_c = 0
+
+   iTurb = int(iTurb_c,IntKi) + 1
+   if (iTurb > size(Turbine) ) then
+      ErrStat_c = ErrID_Fatal
+      ErrMsg = "iTurb is greater than the number of turbines in the simulation."//C_NULL_CHAR
+      ErrMsg_c = TRANSFER( ErrMsg//C_NULL_CHAR, ErrMsg_c )
+      return
+   end if
+
+   NumRotors_c = int(Turbine(iTurb)%p_FAST%NRotors, C_INT)
+end subroutine FAST_GetNumRotors
+!==================================================================================================================================
+!> F4: read-only per-rotor reference pose (position, DCM, direction sign s, rotor speed magnitude |Omega|,
+!> live blade-1 azimuth). DCM returned column-stored as 9 doubles: [col1; col2; col3]. RotDir_c = s in {+1,-1}.
+subroutine FAST_GetRotorPose(iTurb_c, iRotor_c, Position_c, DCM_c, RotDir_c, RotSpeed_c, Azimuth_c, ErrStat_c, ErrMsg_c) BIND (C, NAME='FAST_GetRotorPose')
+   IMPLICIT NONE
+#ifndef IMPLICIT_DLLEXPORT
+!DEC$ ATTRIBUTES DLLEXPORT :: FAST_GetRotorPose
+!GCC$ ATTRIBUTES DLLEXPORT :: FAST_GetRotorPose
+#endif
+   INTEGER(C_INT),         INTENT(IN   ) :: iTurb_c, iRotor_c
+   REAL(C_FLOAT),          INTENT(  OUT) :: Position_c(3)
+   REAL(C_DOUBLE),         INTENT(  OUT) :: DCM_c(9)
+   INTEGER(C_INT),         INTENT(  OUT) :: RotDir_c
+   REAL(C_DOUBLE),         INTENT(  OUT) :: RotSpeed_c
+   REAL(C_DOUBLE),         INTENT(  OUT) :: Azimuth_c
+   INTEGER(C_INT),         INTENT(  OUT) :: ErrStat_c
+   CHARACTER(KIND=C_CHAR), INTENT(  OUT) :: ErrMsg_c(IntfStrLen)
+   integer(IntKi)                        :: iTurb, iRotor
+
+   ErrStat_c = ErrID_None
+   ErrMsg = C_NULL_CHAR
+   RotDir_c = 0
+   RotSpeed_c = 0.0_C_DOUBLE
+   Azimuth_c = 0.0_C_DOUBLE
+   Position_c = 0.0_C_FLOAT
+   DCM_c = 0.0_C_DOUBLE
+
+   iTurb  = int(iTurb_c,IntKi)  + 1
+   iRotor = int(iRotor_c,IntKi) + 1
+
+   if (iTurb > size(Turbine) ) then
+      ErrStat_c = ErrID_Fatal
+      ErrMsg = "iTurb is greater than the number of turbines in the simulation."//C_NULL_CHAR
+      ErrMsg_c = TRANSFER( ErrMsg//C_NULL_CHAR, ErrMsg_c )
+      return
+   end if
+   if (iRotor < 1 .OR. iRotor > Turbine(iTurb)%p_FAST%NRotors) then
+      ErrStat_c = ErrID_Fatal
+      ErrMsg = "iRotor is outside the per-rotor range for this turbine."//C_NULL_CHAR
+      ErrMsg_c = TRANSFER( ErrMsg//C_NULL_CHAR, ErrMsg_c )
+      return
+   end if
+
+   Position_c = REAL(Turbine(iTurb)%p_FAST%RotorRefPos(:,iRotor), C_FLOAT)
+   DCM_c      = reshape( Turbine(iTurb)%p_FAST%RotorRefDCM(1:3,1:3,iRotor), (/9/) )
+   RotDir_c   = int(Turbine(iTurb)%p_FAST%RotDirAry(iRotor), C_INT)
+   RotSpeed_c = REAL(Turbine(iTurb)%p_FAST%RotSpeedMagAry(iRotor), C_DOUBLE)
+
+   ! Live blade-1 azimuth (ED I/O value); 0 if ED instance not committed for this rotor.
+   if ( allocated(Turbine(iTurb)%ED%y) .and. iRotor <= size(Turbine(iTurb)%ED%y) ) then
+      Azimuth_c = REAL(Turbine(iTurb)%ED%y(iRotor)%LSSTipPxa, C_DOUBLE)
+   end if
+
+end subroutine FAST_GetRotorPose
+!==================================================================================================================================
+!> #115: per-rotor direct write of ED control inputs (generator torque / commanded blade pitch).
+!! Bypasses the SrvD -> ED mapping for CompServo=0 open-loop trim wrappers. Writes the current
+!! input layer (INPUT_CURR = 1) of the given rotor. BlPitchCom_c is in radians.
+subroutine FAST_SetRotorInput(iTurb_c, iRotor_c, GenTrq_c, BlPitchCom_c, nBlade_c, ErrStat_c, ErrMsg_c) BIND (C, NAME='FAST_SetRotorInput')
+   IMPLICIT NONE
+#ifndef IMPLICIT_DLLEXPORT
+!DEC$ ATTRIBUTES DLLEXPORT :: FAST_SetRotorInput
+!GCC$ ATTRIBUTES DLLEXPORT :: FAST_SetRotorInput
+#endif
+   INTEGER(C_INT),         INTENT(IN   ) :: iTurb_c, iRotor_c, nBlade_c
+   REAL(C_DOUBLE),         INTENT(IN   ) :: GenTrq_c
+   REAL(C_DOUBLE),         INTENT(IN   ) :: BlPitchCom_c(*)
+   INTEGER(C_INT),         INTENT(  OUT) :: ErrStat_c
+   CHARACTER(KIND=C_CHAR), INTENT(  OUT) :: ErrMsg_c(IntfStrLen)
+   integer(IntKi)                        :: iTurb, iRotor, nBl, k, j
+
+   ErrStat_c = ErrID_None
+   ErrMsg = C_NULL_CHAR
+
+   iTurb  = int(iTurb_c,IntKi)  + 1
+   iRotor = int(iRotor_c,IntKi) + 1
+
+   if (iTurb > size(Turbine) ) then
+      ErrStat_c = ErrID_Fatal
+      ErrMsg = "iTurb is greater than the number of turbines in the simulation."//C_NULL_CHAR
+      ErrMsg_c = TRANSFER( ErrMsg//C_NULL_CHAR, ErrMsg_c )
+      return
+   end if
+   if (iRotor < 1 .OR. iRotor > Turbine(iTurb)%p_FAST%NRotors) then
+      ErrStat_c = ErrID_Fatal
+      ErrMsg = "iRotor is outside the per-rotor range for this turbine."//C_NULL_CHAR
+      ErrMsg_c = TRANSFER( ErrMsg//C_NULL_CHAR, ErrMsg_c )
+      return
+   end if
+
+   nBl = Turbine(iTurb)%ED%p(iRotor)%NumBl
+   if (nBlade_c < 1 .OR. nBlade_c > nBl) then
+      ErrStat_c = ErrID_Fatal
+      ErrMsg = "nBlade is outside the blade count for this rotor."//C_NULL_CHAR
+      ErrMsg_c = TRANSFER( ErrMsg//C_NULL_CHAR, ErrMsg_c )
+      return
+   end if
+
+   Turbine(iTurb)%ED%Input(1, iRotor)%GenTrq = GenTrq_c
+   do k = 1, nBlade_c
+      Turbine(iTurb)%ED%Input(1, iRotor)%BlPitchCom(k) = BlPitchCom_c(k)
+   end do
+
+   ! #130: 命令量同步到输入历史层(PREV…InterpOrder+1)与 TEMP(0)。否则初始化时历史层为 0，
+   !       首步二阶外推 u_out=3·u1−3·u2+u3 会把未铺值的零历史当阶跃，把当前命令 ×3 放大并逐步发散。
+   do k = 2, Turbine(iTurb)%p_FAST%InterpOrder + 1
+      Turbine(iTurb)%ED%Input(k, iRotor)%GenTrq = Turbine(iTurb)%ED%Input(1, iRotor)%GenTrq
+      do j = 1, nBlade_c
+         Turbine(iTurb)%ED%Input(k, iRotor)%BlPitchCom(j) = Turbine(iTurb)%ED%Input(1, iRotor)%BlPitchCom(j)
+      end do
+   end do
+   Turbine(iTurb)%ED%Input(0, iRotor)%GenTrq = Turbine(iTurb)%ED%Input(1, iRotor)%GenTrq
+   do j = 1, nBlade_c
+      Turbine(iTurb)%ED%Input(0, iRotor)%BlPitchCom(j) = Turbine(iTurb)%ED%Input(1, iRotor)%BlPitchCom(j)
+   end do
+
+end subroutine FAST_SetRotorInput
+!==================================================================================================================================
 !> NOTE: If this interface is changed, update the table in the ServoDyn_IO.f90::WrSumInfo4Simulink routine
 !!    Ideally we would write this summary info from here, but that isn't currently done.  So as a workaround so the user has some
 !!    vague idea what went wrong with their simulation, we have ServoDyn include the arrangement set here in the SrvD.sum file.
@@ -403,18 +554,30 @@ subroutine FAST_SetExternalInputs(iTurb, NumInputs_c, InputAry, m_FAST)
 
          ! set the inputs from external code here...
          ! transfer inputs from Simulink to FAST
-      IF ( NumInputs_c < NumFixedInputs ) RETURN ! This is an error
+      IF ( NumInputs_c < NumFixedInputsLegacy ) RETURN ! This is an error
 
-   !NOTE: if anything here changes, update ServoDyn_IO.f90::WrSumInfo4Simulink
+      ! F4: envelope-8 positional protocol. Legacy 3-blade arrays (length NumFixedInputsLegacy) are
+      ! still mapped through the original layout; anything at/above the new length uses the widened layout.
       m_FAST%ExternInput%GenTrq           = InputAry(1)
       m_FAST%ExternInput%ElecPwr          = InputAry(2)
       m_FAST%ExternInput%YawPosCom        = InputAry(3)
       m_FAST%ExternInput%YawRateCom       = InputAry(4)
-      m_FAST%ExternInput%BlPitchCom       = InputAry(5:7)
-      m_FAST%ExternInput%HSSBrFrac        = InputAry(8)
-      m_FAST%ExternInput%BlAirfoilCom     = InputAry(9:11)
-      m_FAST%ExternInput%CableDeltaL      = InputAry(12:31)
-      m_FAST%ExternInput%CableDeltaLdot   = InputAry(32:51)
+
+      IF ( NumInputs_c == NumFixedInputsLegacy ) THEN
+         ! Legacy 3-blade layout: pitch 5:7, brake 8, AFCTRL 9:11, cable 12:31 / 32:51.
+         m_FAST%ExternInput%BlPitchCom(1:3)    = InputAry(5:7)
+         m_FAST%ExternInput%HSSBrFrac          = InputAry(8)
+         m_FAST%ExternInput%BlAirfoilCom(1:3)  = InputAry(9:11)
+         m_FAST%ExternInput%CableDeltaL        = InputAry(12:31)
+         m_FAST%ExternInput%CableDeltaLdot     = InputAry(32:51)
+      ELSE
+         ! Envelope-8 layout: pitch 5:12, brake 13, AFCTRL 14:21, cable 22:41 / 42:61.
+         m_FAST%ExternInput%BlPitchCom         = InputAry(5:12)
+         m_FAST%ExternInput%HSSBrFrac          = InputAry(13)
+         m_FAST%ExternInput%BlAirfoilCom       = InputAry(14:21)
+         m_FAST%ExternInput%CableDeltaL        = InputAry(22:41)
+         m_FAST%ExternInput%CableDeltaLdot    = InputAry(42:61)
+      END IF
 
 
 end subroutine FAST_SetExternalInputs

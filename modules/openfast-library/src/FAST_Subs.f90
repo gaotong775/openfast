@@ -58,6 +58,19 @@ MODULE FAST_Subs
    IMPLICIT NONE
 
 CONTAINS
+
+!> G3-①: apply a per-rotor rigid pose offset (HubPos + HubDCM) to a baseline mesh position and orientation.
+!!   p_g = RefPos + RefDCM·p_l ;  Q_g = RefDCM·Q_l.
+!!   Identity offset (RefPos=0, RefDCM=I) leaves the legacy single-rotor path unchanged.
+   SUBROUTINE FAST_RigidPoseXform( Pos, Orient, RefPos, RefDCM )
+      REAL(ReKi), INTENT(INOUT) :: Pos(3)
+      REAL(ReKi), INTENT(INOUT) :: Orient(3,3)
+      REAL(ReKi), INTENT(IN)    :: RefPos(3)
+      REAL(ReKi), INTENT(IN)    :: RefDCM(3,3)
+      Pos    = RefPos + MATMUL( RefDCM, Pos )
+      Orient = MATMUL( RefDCM, Orient )
+   END SUBROUTINE FAST_RigidPoseXform
+
 !++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 ! INITIALIZATION ROUTINES
 !++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -347,6 +360,9 @@ SUBROUTINE FAST_InitializeAll( t_initial, m_Glue, p_FAST, y_FAST, m_FAST, ED, SE
          Init%InData_ED%Linearize      = p_FAST%Linearize
          Init%InData_ED%CompAeroMaps   = p_FAST%CompAeroMaps
          Init%InData_ED%RotSpeed       = p_FAST%RotSpeedInit
+         Init%InData_ED%RotDir         = p_FAST%RotDirAry(iRot)   ! B7: per-rotor direction sign from RotorConfig
+         Init%InData_ED%RotSpeedMag    = p_FAST%RotSpeedMagAry(iRot)   ! F59: |Omega| override (0 = ED subfile)
+         Init%InData_ED%AzimuthInit    = p_FAST%RotAzimInit(iRot)      ! F59: blade-1 azimuth override (sentinel = ED subfile)
          Init%InData_ED%InputFile      = p_FAST%EDFile(iRot)
       
          Init%InData_ED%RootName       = TRIM(p_FAST%OutFileRoot)//'.'//TRIM(y_FAST%Module_Abrev(Module_ED))
@@ -653,6 +669,7 @@ SUBROUTINE FAST_InitializeAll( t_initial, m_Glue, p_FAST, y_FAST, m_FAST, ED, SE
 
          ! Set number of blades in this rotor
          Init%InData_AD%rotors(iRot)%NumBlades  = p_FAST%RotNumBld(iRot)
+         Init%InData_AD%rotors(iRot)%RotDir     = p_FAST%RotDirAry(iRot)  ! #70 fixed direction sign s
 
          ! set initialization data for AD
          call AllocAry( Init%InData_AD%rotors(iRot)%BladeRootPosition,      3, Init%InData_AD%rotors(iRot)%NumBlades, 'Init%InData_AD%rotors(iRot)%BladeRootPosition', errStat2, ErrMsg2)
@@ -688,9 +705,15 @@ SUBROUTINE FAST_InitializeAll( t_initial, m_Glue, p_FAST, y_FAST, m_FAST, ED, SE
             Init%InData_AD%rotors(iRot)%HubOrientation     = SED%y%HubPtMotion%RefOrientation(:,:,1)
             Init%InData_AD%rotors(iRot)%NacellePosition    = SED%y%NacelleMotion%Position(:,1)
             Init%InData_AD%rotors(iRot)%NacelleOrientation = SED%y%NacelleMotion%RefOrientation(:,:,1)
+            call FAST_RigidPoseXform( Init%InData_AD%rotors(iRot)%HubPosition, Init%InData_AD%rotors(iRot)%HubOrientation, &
+                                      p_FAST%RotorRefPos(:,iRot), p_FAST%RotorRefDCM(:,:,iRot) )
+            call FAST_RigidPoseXform( Init%InData_AD%rotors(iRot)%NacellePosition, Init%InData_AD%rotors(iRot)%NacelleOrientation, &
+                                      p_FAST%RotorRefPos(:,iRot), p_FAST%RotorRefDCM(:,:,iRot) )
             do k = 1, p_FAST%RotNumBld(iRot)
                Init%InData_AD%rotors(iRot)%BladeRootPosition(:,k)      = SED%y%BladeRootMotion(k)%Position(:,1)
                Init%InData_AD%rotors(iRot)%BladeRootOrientation(:,:,k) = SED%y%BladeRootMotion(k)%RefOrientation(:,:,1)
+               call FAST_RigidPoseXform( Init%InData_AD%rotors(iRot)%BladeRootPosition(:,k), Init%InData_AD%rotors(iRot)%BladeRootOrientation(:,:,k), &
+                                         p_FAST%RotorRefPos(:,iRot), p_FAST%RotorRefDCM(:,:,iRot) )
             end do
 
          elseif (p_FAST%CompElast == Module_ED .or. p_FAST%CompElast == Module_BD) then
@@ -699,9 +722,15 @@ SUBROUTINE FAST_InitializeAll( t_initial, m_Glue, p_FAST, y_FAST, m_FAST, ED, SE
             Init%InData_AD%rotors(iRot)%HubOrientation     = ED%y(iRot)%HubPtMotion%RefOrientation(:,:,1)
             Init%InData_AD%rotors(iRot)%NacellePosition    = ED%y(iRot)%NacelleMotion%Position(:,1)
             Init%InData_AD%rotors(iRot)%NacelleOrientation = ED%y(iRot)%NacelleMotion%RefOrientation(:,:,1)
+            call FAST_RigidPoseXform( Init%InData_AD%rotors(iRot)%HubPosition, Init%InData_AD%rotors(iRot)%HubOrientation, &
+                                      p_FAST%RotorRefPos(:,iRot), p_FAST%RotorRefDCM(:,:,iRot) )
+            call FAST_RigidPoseXform( Init%InData_AD%rotors(iRot)%NacellePosition, Init%InData_AD%rotors(iRot)%NacelleOrientation, &
+                                      p_FAST%RotorRefPos(:,iRot), p_FAST%RotorRefDCM(:,:,iRot) )
             do k = 1, p_FAST%RotNumBld(iRot)
                Init%InData_AD%rotors(iRot)%BladeRootPosition(:,k)      = ED%y(iRot)%BladeRootMotion(k)%Position(:,1)
                Init%InData_AD%rotors(iRot)%BladeRootOrientation(:,:,k) = ED%y(iRot)%BladeRootMotion(k)%RefOrientation(:,:,1)
+               call FAST_RigidPoseXform( Init%InData_AD%rotors(iRot)%BladeRootPosition(:,k), Init%InData_AD%rotors(iRot)%BladeRootOrientation(:,:,k), &
+                                         p_FAST%RotorRefPos(:,iRot), p_FAST%RotorRefDCM(:,:,iRot) )
             end do
 
          endif
@@ -2081,7 +2110,9 @@ SUBROUTINE ValidateInputData(p, m_FAST, ErrStat, ErrMsg)
 
    if (p%NRotors > 1) then
       if (p%CompSub /= Module_SD) then
-         call SetErrStat(ErrID_Fatal, 'SubDyn must be used when multiple rotors are present. Set CompSub = 1 in the FAST input file.', ErrStat, ErrMsg, RoutineName)
+         ! G3-②: legacy wall lifted for ED-only ground-fixed dual/multi-rotor sanity harness; rotors are
+         ! each fixed to ground (no shared SubDyn platform). Shared platform/SD mounting is deferred.
+         call SetErrStat(ErrID_Warn, 'Multiple rotors without SubDyn: rotors are ground-fixed; shared platform coupling via SubDyn is not active.', ErrStat, ErrMsg, RoutineName)
       end if
       if (p%CompAero /= Module_Unknown .and. p%CompAero /= Module_AD) then
          call SetErrStat(ErrID_Fatal, 'AeroDyn must be used when multiple rotors are present. Set CompAero = 2 in the FAST input file.', ErrStat, ErrMsg, RoutineName)
@@ -2165,9 +2196,11 @@ SUBROUTINE ValidateInputData(p, m_FAST, ErrStat, ErrMsg)
          CALL SetErrStat( ErrID_Fatal, 'NumSSCases must be at least 1 to compute steady-state solve.', ErrStat, ErrMsg, RoutineName )
       else
          do i=1,p%NumSSCases
-            if (p%RotSpeed(i) < 0.0_ReKi) then
-               CALL SetErrStat( ErrID_Fatal, 'RotSpeed must be positive for the steady-state solver.', ErrStat, ErrMsg, RoutineName )
-            end if
+            ! RotSpeed magnitude for the steady-state/aeromap solver; direction sign is reserved (RotDir).
+            ! Negative-speed rejection removed in B6; sign-aware steady solve is reviewed in the E/F workstream.
+            ! if (p%RotSpeed(i) < 0.0_ReKi) then
+            !    CALL SetErrStat( ErrID_Fatal, 'RotSpeed must be positive for the steady-state solver.', ErrStat, ErrMsg, RoutineName )
+            ! end if
          end do
 
          do i=1,p%NumSSCases
@@ -2205,6 +2238,12 @@ SUBROUTINE FAST_InitOutput( p_FAST, y_FAST, Init, ErrStat, ErrMsg )
    y_FAST%FileDescLines(1)  = 'Predictions were generated on '//CurDate()//' at '//CurTime()//' using '//TRIM(GetVersion(FAST_Ver, Cmpl4SFun, Cmpl4LV))
    y_FAST%FileDescLines(2)  = 'linked with ' //' '//TRIM(GetNVD(NWTC_Ver            ))  ! we'll get the rest of the linked modules in the section below
    y_FAST%FileDescLines(3)  = 'Description from the FAST input file: '//TRIM(p_FAST%FTitle)
+
+   ! F5: append the rotor sign/direction convention carried into both the text (.out) and binary (.outb) headers.
+   ! A3/D15: s=+1 right-hand about the shaft axis e_shaft; Omega_vec = s*|Omega|*e_shaft; speed/torque/power/azimuth follow s;
+   ! thrust acts along the shaft; channels grouped by rotor prefix R# and blade B# (R#.B#); azimuth theta_K = theta_1 + s*(K-1)*2pi/N.
+   y_FAST%FileDescLines(3)  = TRIM(y_FAST%FileDescLines(3))// &
+      ' | Sign convention: s=+1 right-hand about shaft e_shaft; Omega_vec=s|Omega|e_shaft. Rotor speed, torque, power and azimuth follow s; thrust acts along the shaft. Channels grouped by rotor prefix R# and blade B# (R#.B#); azimuth theta_K=theta_1+s(K-1)2pi/N.'
 
    !......................................................
    ! We'll fill out the rest of FileDescLines(2),
@@ -3031,6 +3070,33 @@ SUBROUTINE FAST_ReadPrimaryFile( InputFile, p, m_FAST, OverrideAbortErrLev, ErrS
    CALL ReadAry( UnIn, InputFile, p%MirrorRotor, p%NRotors, "MirrorRotor", "Flag to reverse rotor rotation direction [1 to NRotors] {F=Normal, T=Mirror}", ErrStat2, ErrMsg2, UnEc)
          if (Failed()) return
 
+      ! B7 RotorConfig skeleton: allocate per-rotor direction sign, initial azimuth and reference pose.
+      ! Direction sign s is derived from the legacy MirrorRotor flag (T -> -1, F -> +1) until an explicit
+      ! per-rotor RotDir block is parsed in F3. Azimuth and pose default to 0; module-side override lands F3/F5.
+   call AllocAry(p%RotDirAry, p%NRotors, "p%RotDirAry", ErrStat2, ErrMsg2); if (Failed()) return
+   call AllocAry(p%RotAzimInit, p%NRotors, "p%RotAzimInit", ErrStat2, ErrMsg2); if (Failed()) return
+   call AllocAry(p%RotorRefPos, 3, p%NRotors, "p%RotorRefPos", ErrStat2, ErrMsg2); if (Failed()) return
+   ! F59 explicit rotor block skeleton: sentinels mean "derive / fall back to subfile" until the trailing
+   ! per-rotor block is parsed. DCM defaults to the identity orientation.
+   call AllocAry(p%SpinDirAry, p%NRotors, "p%SpinDirAry", ErrStat2, ErrMsg2); if (Failed()) return
+   call AllocAry(p%RotSpeedMagAry, p%NRotors, "p%RotSpeedMagAry", ErrStat2, ErrMsg2); if (Failed()) return
+   call AllocAry(p%RotorRefDCM, 3, 3, p%NRotors, "p%RotorRefDCM", ErrStat2, ErrMsg2); if (Failed()) return
+   do iRot = 1, p%NRotors
+      if (p%MirrorRotor(iRot)) then
+         p%RotDirAry(iRot) = -1_IntKi
+      else
+         p%RotDirAry(iRot) =  1_IntKi
+      end if
+      p%RotAzimInit(iRot) = -1000.0_ReKi
+      p%RotorRefPos(:,iRot) = 0.0_ReKi
+      p%SpinDirAry(iRot) = 0_IntKi
+      p%RotSpeedMagAry(iRot) = 0.0_ReKi
+      p%RotorRefDCM(:,:,iRot) = 0.0_ReKi
+      p%RotorRefDCM(1,1,iRot) = 1.0_ReKi
+      p%RotorRefDCM(2,2,iRot) = 1.0_ReKi
+      p%RotorRefDCM(3,3,iRot) = 1.0_ReKi
+   end do
+
    !---------------------- ENVIRONMENTAL CONDITIONS --------------------------------
 
       ! Read section header
@@ -3089,7 +3155,7 @@ SUBROUTINE FAST_ReadPrimaryFile( InputFile, p, m_FAST, OverrideAbortErrLev, ErrS
    if (Failed()) return
    IF ( PathIsRelative( p%EDFile(1) ) ) p%EDFile(1) = TRIM(PriPath)//TRIM(p%EDFile(1))
 
-   DO i = 1, MaxBladesBD
+   DO i = 1, MaxBladesBD_Legacy
          ! BDBldFile - Name of file containing BeamDyn blade input parameters (-):
       CALL ReadVar( UnIn, InputFile, p%BDBldFile(i,1), "BDBldFile("//TRIM(num2LStr(i))//")", "Name of file containing BeamDyn blade "//trim(num2lstr(i))//"input parameters (-)", ErrStat2, ErrMsg2, UnEc)
       if (Failed()) return
@@ -3154,7 +3220,7 @@ SUBROUTINE FAST_ReadPrimaryFile( InputFile, p, m_FAST, OverrideAbortErrLev, ErrS
       IF ( PathIsRelative( p%EDFile(iRot) ) ) p%EDFile(iRot) = TRIM(PriPath)//TRIM(p%EDFile(iRot))
 
          ! BDBldFile - Name of file containing BeamDyn blade input parameters (-):
-      DO i = 1, MaxBladesBD
+      DO i = 1, MaxBladesBD_Legacy
          CALL ReadVar( UnIn, InputFile, p%BDBldFile(i,iRot), "BDBldFile("//TRIM(num2LStr(i))//")", "Name of file containing BeamDyn blade "//trim(num2lstr(i))//"input parameters for rotor "//TRIM(num2LStr(iRot))//" (-)", ErrStat2, ErrMsg2, UnEc)
          if (Failed()) return
          IF ( PathIsRelative( p%BDBldFile(i,iRot) ) ) p%BDBldFile(i,iRot) = TRIM(PriPath)//TRIM(p%BDBldFile(i,iRot))
@@ -3433,6 +3499,12 @@ SUBROUTINE FAST_ReadPrimaryFile( InputFile, p, m_FAST, OverrideAbortErrLev, ErrS
 
       END IF
 
+      ! F59 optional trailing explicit rotor block (EOF-tolerant): per-rotor SpinDir / RotSpeed(RPM) /
+      ! Azimuth(deg) / HubPos / HubDCM. Older primary files without this tail keep sentinel defaults
+      ! (derive sign from MirrorRotor; fall back to ED subfile speed/azimuth).
+   call ReadExplicitRotorBlock( UnIn, p, ErrStat2, ErrMsg2 )
+   if (Failed()) return
+
    call cleanup()
    RETURN
 
@@ -3447,6 +3519,132 @@ CONTAINS
       Failed = ErrStat >= AbortErrLev
       if (Failed) call cleanup()
    end function
+
+   ! Read the next non-blank, non-comment record (comment lines and blanks do not consume a slot).
+   subroutine NextDataRec( Line, IOStat )
+      CHARACTER(*), INTENT(OUT) :: Line
+      INTEGER(IntKi), INTENT(OUT) :: IOStat
+      INTEGER(IntKi) :: LineLen
+      do
+         call ReadLine( UnIn, '!', Line, LineLen, IOStat )
+         if ( IOStat /= 0 ) RETURN
+         if ( LEN_TRIM(Line) /= 0 ) RETURN
+      end do
+   end subroutine NextDataRec
+
+   ! F59: read the optional trailing explicit per-rotor block appended after VTK_fps.
+   ! Each rotor occupies five positional lines: SpinDir(+1/-1) | RotSpeed [RPM, non-negative] |
+   ! Azimuth [deg] | HubPos(3 m) | HubDCM(3x3, row-major input, column-stored). EOF or an early
+   ! "DEFAULT" token leaves the corresponding sentinel (derive sign from MirrorRotor / use ED subfile).
+   subroutine ReadExplicitRotorBlock( UnIn, p, ErrStat2, ErrMsg2 )
+      INTEGER(IntKi),             INTENT(IN)    :: UnIn
+      TYPE(FAST_ParameterType),   INTENT(INOUT) :: p
+      INTEGER(IntKi),             INTENT(OUT)   :: ErrStat2
+      CHARACTER(*),               INTENT(OUT)  :: ErrMsg2
+
+      INTEGER(IntKi) :: iRot, IOStat, r, c, TmpI
+      CHARACTER(2048) :: Line, LineUC
+      REAL(ReKi)      :: TmpRPM, TmpDeg, TmpV(9)
+      LOGICAL         :: IsDefault
+
+      ErrStat2 = ErrID_None
+      ErrMsg2  = ''
+
+      do iRot = 1, p%NRotors
+         ! ---- SpinDir ----
+         call NextDataRec( Line, IOStat )
+         if ( IOStat /= 0 ) EXIT  ! EOF: remaining rotors keep sentinel defaults
+         LineUC = Line; call Conv2UC( LineUC )
+         IsDefault = INDEX( ADJUSTL(LineUC), 'DEFAULT' ) == 1 .OR. LEN_TRIM(Line) == 0
+         if ( IsDefault ) THEN
+            p%SpinDirAry(iRot) = 0_IntKi
+         else
+            read(Line,*,IOSTAT=IOStat) TmpI
+            if (IOStat /= 0) then
+               ErrStat2 = ErrID_Fatal
+               ErrMsg2  = 'Error reading R'//TRIM(num2lstr(iRot))//'_SpinDir in explicit rotor block.'
+               return
+            end if
+            p%SpinDirAry(iRot) = TmpI
+         end if
+
+         ! ---- RotSpeed [RPM -> rad/s], non-negative; 0 sentinel = ED subfile ----
+         call NextDataRec( Line, IOStat )
+         if ( IOStat /= 0 ) EXIT
+         LineUC = Line; call Conv2UC( LineUC )
+         IsDefault = INDEX( ADJUSTL(LineUC), 'DEFAULT' ) == 1 .OR. LEN_TRIM(Line) == 0
+         if ( IsDefault ) THEN
+            p%RotSpeedMagAry(iRot) = 0.0_ReKi
+         else
+            read(Line,*,IOSTAT=IOStat) TmpRPM
+            if (IOStat /= 0) then
+               ErrStat2 = ErrID_Fatal
+               ErrMsg2  = 'Error reading R'//TRIM(num2lstr(iRot))//'_RotSpeed in explicit rotor block.'
+               return
+            end if
+            p%RotSpeedMagAry(iRot) = ABS( TmpRPM ) * RPM2RPS
+         end if
+
+         ! ---- Azimuth [deg -> rad]; sentinel < -900 = ED subfile ----
+         call NextDataRec( Line, IOStat )
+         if ( IOStat /= 0 ) EXIT
+         LineUC = Line; call Conv2UC( LineUC )
+         IsDefault = INDEX( ADJUSTL(LineUC), 'DEFAULT' ) == 1 .OR. LEN_TRIM(Line) == 0
+         if ( IsDefault ) THEN
+            p%RotAzimInit(iRot) = -1000.0_ReKi
+         else
+            read(Line,*,IOSTAT=IOStat) TmpDeg
+            if (IOStat /= 0) then
+               ErrStat2 = ErrID_Fatal
+               ErrMsg2  = 'Error reading R'//TRIM(num2lstr(iRot))//'_Azimuth in explicit rotor block.'
+               return
+            end if
+            p%RotAzimInit(iRot) = TmpDeg * D2R
+         end if
+
+         ! ---- HubPos (3 m); keep zero origin on default ----
+         call NextDataRec( Line, IOStat )
+         if ( IOStat /= 0 ) EXIT
+         LineUC = Line; call Conv2UC( LineUC )
+         IsDefault = INDEX( ADJUSTL(LineUC), 'DEFAULT' ) == 1 .OR. LEN_TRIM(Line) == 0
+         if ( .not. IsDefault ) then
+            read(Line,*,IOSTAT=IOStat) TmpV(1:3)
+            if (IOStat /= 0) then
+               ErrStat2 = ErrID_Fatal
+               ErrMsg2  = 'Error reading R'//TRIM(num2lstr(iRot))//'_HubPos in explicit rotor block.'
+               return
+            end if
+            p%RotorRefPos(1:3,iRot) = TmpV(1:3)
+         end if
+
+         ! ---- HubDCM (3x3, column-major input, stored column-wise); keep identity on default ----
+         call NextDataRec( Line, IOStat )
+         if ( IOStat /= 0 ) EXIT
+         LineUC = Line; call Conv2UC( LineUC )
+         IsDefault = INDEX( ADJUSTL(LineUC), 'DEFAULT' ) == 1 .OR. LEN_TRIM(Line) == 0
+         if ( .not. IsDefault ) then
+            read(Line,*,IOSTAT=IOStat) TmpV(1:9)
+            if (IOStat /= 0) then
+               ErrStat2 = ErrID_Fatal
+               ErrMsg2  = 'Error reading R'//TRIM(num2lstr(iRot))//'_HubDCM in explicit rotor block.'
+               return
+            end if
+            do c = 1, 3
+               do r = 1, 3
+                  p%RotorRefDCM(r,c,iRot) = TmpV( (c-1)*3 + r )
+               end do
+            end do
+         end if
+      end do
+
+      ! Effective direction sign: explicit SpinDir wins; otherwise keep the MirrorRotor-derived value.
+      do iRot = 1, p%NRotors
+         if ( p%SpinDirAry(iRot) == -1_IntKi .OR. p%SpinDirAry(iRot) == 1_IntKi ) then
+            p%RotDirAry(iRot) = p%SpinDirAry(iRot)
+         end if
+      end do
+   end subroutine ReadExplicitRotorBlock
+
 END SUBROUTINE FAST_ReadPrimaryFile
 !----------------------------------------------------------------------------------------------------------------------------------
 !> This routine reads in the primary FAST input file for steady-state calculations, does some validation, and places the values it reads in the
