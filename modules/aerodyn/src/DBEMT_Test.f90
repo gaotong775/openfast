@@ -14,8 +14,9 @@
 
 program DBEMT_Test
    use DBEMT
+   use DBEMT_Types
    use NWTC_Library
-   
+
    implicit none
 
    ! Variables
@@ -107,6 +108,13 @@ result =  DBEMT_TEST10(errStat, errMsg)
 
 result =  DBEMT_TEST11(errStat, errMsg)
    print *, 'Test11: ', result
+#ifdef PRINT_ERRMSG
+   print *, trim(errMsg)
+   print *
+#endif
+
+result =  DBEMT_TEST12(errStat, errMsg)
+   print *, 'Test12: ', result
 #ifdef PRINT_ERRMSG
    print *, trim(errMsg)
    print *
@@ -723,6 +731,102 @@ logical function DBEMT_TEST11(errStat, errMsg)
    
    
 end function DBEMT_TEST11
+
+
+logical function DBEMT_TEST12(errStat, errMsg)
+
+   integer(IntKi), INTENT(out)                  :: errStat       !< Error status of the operation
+   character(ErrMsgLen), INTENT(out)            :: errMsg        !< Error message if ErrStat /= ErrID_None
+   type(DBEMT_InitInputType)       :: InitInp       !< Input data for initialization routine
+   type(DBEMT_InputType)           :: u(2)          !< An initial guess for the input; input mesh must be defined
+   type(DBEMT_ParameterType)       :: p             !< Parameters
+   type(DBEMT_ContinuousStateType) :: x             !< Initial continuous states
+   type(DBEMT_OtherStateType)      :: OtherState    !< Other/logical states
+   type(DBEMT_MiscVarType)         :: m             !< Initial misc/optimization variables
+   real(DbKi)                      :: interval      !< Coupling interval in seconds
+   type(DBEMT_InitOutputType)      :: InitOut       !< Output for initialization routine
+
+   type(DBEMT_ElementInputType)               :: u_elem
+   type(DBEMT_ElementContinuousStateType)     :: x_elem, dxdt
+   real(ReKi)                                  :: y_vind(2)
+   real(DbKi)                                  :: uTimes(2)
+
+   integer(IntKi)                  :: i,j,n
+   integer(IntKi)                  :: errStat2
+   character(ErrMsgLen)            :: errMsg2
+   character(*), parameter         :: RoutineName = 'DBEMT_TEST12'
+
+   errStat2 = ErrID_None
+   errMsg2  = ""
+   DBEMT_TEST12 = .true.
+
+   errStat = ErrID_None
+   errMsg  = ""
+
+   ! Mod=3 (continuous formulation): tangential induction quasi-steady algebraic follow.
+   InitInp%DBEMT_Mod = DBEMT_cont_tauConst
+   InitInp%numBlades = 1
+   InitInp%numNodes  = 2
+   allocate(InitInp%rlocal(InitInp%numNodes,InitInp%numBlades))
+   do j=1,InitInp%numBlades
+      do i=1,InitInp%numNodes
+         InitInp%rlocal(i,j) = real(i,ReKi)
+      end do
+   end do
+   Interval = 0.1_ReKi
+   InitInp%tau1_const = 1.0_ReKi
+
+   call DBEMT_Init(InitInp, u(1), p, x, OtherState, m, Interval, InitOut, errStat2, errMsg2)
+      call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
+   if (errStat >= AbortErrLev) then
+      DBEMT_TEST12 = .false.
+      return
+   end if
+
+   ! Init only allocates u(1)%element; the driver mirrors it onto u(2) for the
+   ! UpdateStates interpolation (u(1),u(2) bracketing the current interval).
+   allocate(u(2)%element(p%numNodes,p%numBlades), stat=ErrStat2)
+   if (ErrStat2 /= 0) then
+      DBEMT_TEST12 = .false.
+      return
+   end if
+   u(2)%element = u(1)%element
+
+   ! Continuous-state count: numNodes*numBlades*4 (vind_1 and vind, axial+tangential)
+   if ( p%lin_nx /= InitInp%numNodes*InitInp%numBlades*4 ) DBEMT_TEST12 = .false.
+
+   u(1)%element(1,1)%vind_s(1) = 10.0_ReKi
+   u(1)%element(1,1)%vind_s(2) =  2.0_ReKi
+   u(2)%element(1,1)%vind_s(1) = 12.0_ReKi
+   u(2)%element(1,1)%vind_s(2) =  2.0_ReKi
+   uTimes(1) = 0.0_DbKi
+   uTimes(2) = Interval
+   n = 0
+
+   call DBEMT_UpdateStates(1, 1, 0.0_DbKi, n, u, uTimes, p, x, OtherState, m, errStat2, errMsg2)
+      call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
+
+   ! Tangential state follows the quasi-steady induction directly.
+   if ( .not. EqualRealNos(u(1)%element(1,1)%vind_s(2), x%element(1,1)%vind(2)) ) DBEMT_TEST12 = .false.
+
+   ! CalcOutput: tangential feed-through to vind_s(2); axial follows the lag state.
+   call DBEMT_CalcOutput(1, 1, 0.0_DbKi, u(1), y_vind, p, x, OtherState, m, errStat2, errMsg2)
+      call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
+   if ( .not. EqualRealNos(u(1)%element(1,1)%vind_s(2), y_vind(2)) ) DBEMT_TEST12 = .false.
+   if ( .not. EqualRealNos(x%element(1,1)%vind(1), y_vind(1)) ) DBEMT_TEST12 = .false.
+
+   ! Continuous derivatives: tangential lag states do not evolve; axial evolves.
+   u_elem = u(1)%element(1,1)
+   x_elem = x%element(1,1)
+   call DBEMT_CalcContStateDeriv(1, 1, 0.0_DbKi, u_elem, p, x_elem, OtherState, m, dxdt, errStat2, errMsg2)
+      call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
+   if ( .not. EqualRealNos(0.0_ReKi, dxdt%vind_1(2)) ) DBEMT_TEST12 = .false.
+   if ( .not. EqualRealNos(0.0_ReKi, dxdt%vind(2)) )    DBEMT_TEST12 = .false.
+   if ( EqualRealNos(0.0_ReKi, dxdt%vind(1)) )          DBEMT_TEST12 = .false.
+
+   call DBEMT_End(u, p, x, OtherState, m, ErrStat, ErrMsg)
+
+end function DBEMT_TEST12
 
 
    end program DBEMT_Test

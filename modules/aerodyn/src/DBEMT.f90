@@ -368,7 +368,11 @@ subroutine DBEMT_UpdateStates( i, j, t, n, u, uTimes, p, x, OtherState, m, errSt
       u_elem(1) = u(1)%element(i,j)
       u_elem(2) = u(2)%element(i,j)
       call DBEMT_ABM4( i, j, t, n, u_elem, utimes, p, x, OtherState, m, ErrStat, ErrMsg )
-   
+
+      ! Tangential/swirl induction (indx=2): quasi-steady algebraic follow, bypassing the
+      ! DW lag filter (aligned with the finite-difference branch).
+      x%element(i,j)%vind(2) = u_elem(1)%vind_s(2)
+
    else ! finite difference formulation:
 
       ! Axial induction (indx=1): two-stage Dirk-Ghawl-Wright lag (wake convection delay).
@@ -526,8 +530,14 @@ subroutine DBEMT_CalcOutput( i, j, t, u, y_vind, p, x, OtherState, m, errStat, e
    
    if ( .not. OtherState%areStatesInitialized(i,j) ) then
       y_vind = u%element(i,j)%vind_s
-   else     
-      y_vind = x%element(i,j)%vind ! array copy
+   else
+      ! Axial induction (indx=1) follows the two-stage DW lag state.
+      y_vind(1) = x%element(i,j)%vind(1)
+      ! Tangential/swirl induction (indx=2): quasi-steady algebraic follow to the
+      ! quasi-steady induction, independent of the lag states. This keeps the ∂vind(2)/∂u
+      ! direct feed-through gain in the linearization D matrix and removes the tangential
+      ! column dependence from C (dYdx); the tangential lag states do not evolve.
+      y_vind(2) = u%element(i,j)%vind_s(2)
    end if
    
       
@@ -574,9 +584,16 @@ SUBROUTINE DBEMT_CalcContStateDeriv( i, j, t, u, p, x, OtherState, m, dxdt, ErrS
    tau1inv = 1.0_ReKi/(tau1)
    tau2inv = 1.0_ReKi/(tau2)
    
-   ! State derivatives, Eq. (7) from [1]
-   dxdt%vind_1 = -tau1inv * x%vind_1(:)                       + (1 - p%k_0ye) * tau1inv * u%vind_s(:)
-   dxdt%vind   =  tau2inv * x%vind_1(:) - tau2inv * x%vind(:) +      p%k_0ye  * tau2inv * u%vind_s(:)
+   ! State derivatives, Eq. (7) from [1].
+   ! Axial induction (indx=1): two-stage DW (wake convection) lag.
+   dxdt%vind_1(1) = -tau1inv * x%vind_1(1)                          + (1 - p%k_0ye) * tau1inv * u%vind_s(1)
+   dxdt%vind(1)    =  tau2inv * x%vind_1(1) - tau2inv * x%vind(1)    +      p%k_0ye  * tau2inv * u%vind_s(1)
+   ! Tangential/swirl induction (indx=2): quasi-steady algebraic follow. The DW lag
+   ! describes axial shed/root-vortex convection only; the swirl component bypasses the
+   ! tau1/tau2 filter and follows the quasi-steady induction directly (aligned with the
+   ! finite-difference formulation in DBEMT_UpdateStates). Its lag states do not evolve.
+   dxdt%vind_1(2)  = 0.0_ReKi
+   dxdt%vind(2)    = 0.0_ReKi
 
 END SUBROUTINE DBEMT_CalcContStateDeriv
 !----------------------------------------------------------------------------------------------------------------------------------
