@@ -33,8 +33,25 @@ MODULE ElastoDyn_Types
 !---------------------------------------------------------------------------------------------------------------------------------
 USE NWTC_Library
 IMPLICIT NONE
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: MaxBlED = 8_IntKi              ! A3 envelope capacity for per-blade fixed control-output arrays (1..8)
     INTEGER(IntKi), PUBLIC, PARAMETER  :: ED_NMX                           = 4      ! Used in updating predictor-corrector values (size of state history) [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: ED_u_BlPitchComC                 = -1      ! DatLoc number for collective blade pitch extended input [-]
+
+! =========  F3-C B-1: output channel family descriptor (inert registry skeleton; not yet consumed by SetOutParam) =======
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: CH_KIND_S = 1_IntKi   !< global scalar, single slot
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: CH_KIND_B = 2_IntKi   !< per-blade scalar family
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: CH_KIND_N = 3_IntKi   !< station x blade family
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: CH_KIND_D = 4_IntKi   !< selected-node (BlOutNd) family
+  TYPE, PUBLIC :: ChFamilyType
+    CHARACTER(ChanLen)  :: Stem        = ' '   !< channel name stem (upper-case, no suffix)
+    INTEGER(IntKi)      :: Kind        = 0_IntKi
+    CHARACTER(ChanLen)  :: Units        = ' '
+    INTEGER(IntKi)      :: SlotBase     = 0_IntKi
+    INTEGER(IntKi)      :: BladeStride  = 0_IntKi
+    INTEGER(IntKi)      :: NodeStride   = 0_IntKi
+    INTEGER(IntKi)      :: NodeCount    = 0_IntKi
+    LOGICAL             :: IsValid      = .TRUE.
+  END TYPE ChFamilyType
 ! =========  ED_InitInputType  =======
   TYPE, PUBLIC :: ED_InitInputType
     CHARACTER(1024)  :: InputFile      !< Name of the input file [-]
@@ -47,6 +64,9 @@ IMPLICIT NONE
     REAL(ReKi)  :: WtrDpth = 0.0_ReKi      !< Water depth [m]
     LOGICAL  :: CompAeroMaps = .FALSE.      !< flag to determine if ElastoDyn is computing aero maps (true) or running a normal simulation (false) [-]
     REAL(ReKi)  :: RotSpeed = 0.0_ReKi      !< Rotor speed used when ElastoDyn is computing aero maps [rad/s]
+    INTEGER(IntKi) :: RotDir = 0_IntKi     !< Glue-provided direction sign s ∈ {-1,+1}; 0 sentinel = derive sign from legacy signed RotSpeed (B7) [-]
+    REAL(ReKi)  :: RotSpeedMag = 0.0_ReKi  !< Glue-provided rotor speed magnitude |Ω| [rad/s]; 0 sentinel = use ED subfile value (F59) [-]
+    REAL(ReKi)  :: AzimuthInit = -1000.0_ReKi !< Glue-provided blade-1 initial azimuth [rad]; < -900 sentinel = use ED subfile value (F59) [-]
   END TYPE ED_InitInputType
 ! =======================
 ! =========  ED_InitOutputType  =======
@@ -570,6 +590,7 @@ IMPLICIT NONE
     CHARACTER(1)  :: Delim      !< Column delimiter for output text files [-]
     REAL(ReKi)  :: AvgNrmTpRd = 0.0_ReKi      !< Average tip radius normal to the shaft [meters]
     REAL(R8Ki)  :: AzimB1Up = 0.0_R8Ki      !< Azimuth value to use for I/O when blade 1 points up [radians]
+    REAL(ReKi)  :: AzimuthGlue = -1000.0_ReKi !< Glue-provided blade-1 initial azimuth [rad]; < -900 sentinel = use ED subfile (F59) [-]
     REAL(R8Ki)  :: CosDel3 = 1.0      !< Cosine of the Delta-3 angle for teetering rotors [-]
     REAL(R8Ki) , DIMENSION(:), ALLOCATABLE  :: CosPreC      !< Cosines of the precone angles [-]
     REAL(R8Ki)  :: CRFrlSkew = 0.0_R8Ki      !< Cosine of the rotor-furl axis skew angle [-]
@@ -754,7 +775,8 @@ IMPLICIT NONE
     REAL(ReKi)  :: DTTorSpr = 0.0_ReKi      !< Drivetrain torsional spring [-]
     REAL(ReKi)  :: GBRatio = 0.0_ReKi      !< Gearbox ratio [-]
     REAL(ReKi)  :: GBoxEff = 0.0_ReKi      !< Gearbox efficiency [-]
-    REAL(ReKi)  :: RotSpeed = 0.0_ReKi      !< Initial or fixed rotor speed [rad/s]
+    REAL(ReKi)  :: RotSpeed = 0.0_ReKi      !< Initial or fixed rotor speed magnitude |Ω| [rad/s]
+    INTEGER(IntKi) :: RotDir = 1_IntKi      !< Rotation direction sign s ∈ {+1,-1} (A3: +1 right-hand about e_shaft); C6 kinematic sign [-]
     CHARACTER(1024)  :: RootName      !< RootName for writing output files [-]
     REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE  :: BElmntMass      !< Mass of the blade elements [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: TElmntMass      !< Mass of the tower elements [-]
@@ -817,11 +839,11 @@ IMPLICIT NONE
     REAL(ReKi)  :: RotSpeed = 0.0_ReKi      !< Rotor azimuth angular speed [rad/s]
     REAL(ReKi)  :: TwrAccel = 0.0_ReKi      !< Tower acceleration for tower feedback control (user routine only) [m/s^2]
     REAL(ReKi)  :: YawAngle = 0.0_ReKi      !< Yaw angle to be used for yaw error calculations [radians]
-    REAL(ReKi) , DIMENSION(1:3)  :: RootMyc = 0.0_ReKi      !< Out-of-plane moment (i.e., the moment caused by out-of-plane forces) at the blade root for each of the blades (max 3) [N-m]
+    REAL(ReKi) , DIMENSION(1:MaxBlED)  :: RootMyc = 0.0_ReKi      !< Out-of-plane moment (i.e., the moment caused by out-of-plane forces) at the blade root for each of the blades (max 3) [N-m]
     REAL(ReKi)  :: YawBrTAxp = 0.0_ReKi      !< Tower-top / yaw bearing fore-aft (translational) acceleration (absolute) [m/s^2]
     REAL(ReKi)  :: YawBrTAyp = 0.0_ReKi      !< Tower-top / yaw bearing side-to-side (translational) acceleration (absolute) [m/s^2]
     REAL(ReKi)  :: LSSTipPxa = 0.0_ReKi      !< Rotor azimuth angle (position) [radians]
-    REAL(ReKi) , DIMENSION(1:3)  :: RootMxc = 0.0_ReKi      !< In-plane moment (i.e., the moment caused by in-plane forces) at the blade root [N-m]
+    REAL(ReKi) , DIMENSION(1:MaxBlED)  :: RootMxc = 0.0_ReKi      !< In-plane moment (i.e., the moment caused by in-plane forces) at the blade root [N-m]
     REAL(ReKi)  :: LSSTipMxa = 0.0_ReKi      !< Rotating low-speed shaft bending moment at the shaft tip (teeter pin for 2-blader, apex of rotation for 3-blader) [N-m]
     REAL(ReKi)  :: LSSTipMya = 0.0_ReKi      !< Rotating low-speed shaft bending moment at the shaft tip (teeter pin for 2-blader, apex of rotation for 3-blader) [N-m]
     REAL(ReKi)  :: LSSTipMza = 0.0_ReKi      !< Rotating low-speed shaft bending moment at the shaft tip (teeter pin for 2-blader, apex of rotation for 3-blader) [N-m]
@@ -935,6 +957,7 @@ subroutine ED_CopyInitInput(SrcInitInputData, DstInitInputData, CtrlCode, ErrSta
    DstInitInputData%WtrDpth = SrcInitInputData%WtrDpth
    DstInitInputData%CompAeroMaps = SrcInitInputData%CompAeroMaps
    DstInitInputData%RotSpeed = SrcInitInputData%RotSpeed
+   DstInitInputData%RotDir = SrcInitInputData%RotDir
 end subroutine
 
 subroutine ED_DestroyInitInput(InitInputData, ErrStat, ErrMsg)
@@ -961,6 +984,7 @@ subroutine ED_PackInitInput(RF, Indata)
    call RegPack(RF, InData%WtrDpth)
    call RegPack(RF, InData%CompAeroMaps)
    call RegPack(RF, InData%RotSpeed)
+   call RegPack(RF, InData%RotDir)
    if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
@@ -979,6 +1003,7 @@ subroutine ED_UnPackInitInput(RF, OutData)
    call RegUnpack(RF, OutData%WtrDpth); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%CompAeroMaps); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%RotSpeed); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%RotDir); if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
 subroutine ED_CopyInitOutput(SrcInitOutputData, DstInitOutputData, CtrlCode, ErrStat, ErrMsg)
@@ -5601,6 +5626,7 @@ subroutine ED_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%GBRatio = SrcParamData%GBRatio
    DstParamData%GBoxEff = SrcParamData%GBoxEff
    DstParamData%RotSpeed = SrcParamData%RotSpeed
+   DstParamData%RotDir   = SrcParamData%RotDir
    DstParamData%RootName = SrcParamData%RootName
    if (allocated(SrcParamData%BElmntMass)) then
       LB(1:2) = lbound(SrcParamData%BElmntMass)
@@ -6071,6 +6097,7 @@ subroutine ED_PackParam(RF, Indata)
    call RegPack(RF, InData%GBRatio)
    call RegPack(RF, InData%GBoxEff)
    call RegPack(RF, InData%RotSpeed)
+   call RegPack(RF, InData%RotDir)
    call RegPack(RF, InData%RootName)
    call RegPackAlloc(RF, InData%BElmntMass)
    call RegPackAlloc(RF, InData%TElmntMass)
@@ -6333,6 +6360,7 @@ subroutine ED_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%GBRatio); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%GBoxEff); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%RotSpeed); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%RotDir); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%RootName); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BElmntMass); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%TElmntMass); if (RegCheckErr(RF, RoutineName)) return
