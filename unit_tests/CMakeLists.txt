@@ -31,6 +31,13 @@ add_executable(aerodyn_utest
 target_link_libraries(aerodyn_utest aerodynlib versioninfolib testdrivelib)
 add_test(NAME aerodyn_utest COMMAND aerodyn_utest)
 
+# DBEMT internal state driver (self-contained program; does not use testdrive)
+add_executable(dbemt_test
+  ${PROJECT_SOURCE_DIR}/modules/aerodyn/src/DBEMT_Test.f90
+)
+target_link_libraries(dbemt_test aerodynlib versioninfolib nwtclibs)
+add_test(NAME dbemt_test COMMAND dbemt_test)
+
 # BeamDyn Unit Tests
 add_executable(beamdyn_utest 
   ${PROJECT_SOURCE_DIR}/modules/beamdyn/tests/beamdyn_utest.F90
@@ -85,12 +92,13 @@ add_test(NAME versioninfo_utest COMMAND versioninfo_utest)
 # Custom target combining all the unit tests
 add_custom_target(
   unit_tests
-  DEPENDS 
-    nwtc_library_utest 
+  DEPENDS
+    nwtc_library_utest
     versioninfo_utest
-    beamdyn_utest 
-    aerodyn_utest 
-    inflowwind_utest 
+    beamdyn_utest
+    aerodyn_utest
+    inflowwind_utest
+    dbemt_test
 )
 
 if (AMREX_READER AND BUILD_FASTFARM)
