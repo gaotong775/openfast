@@ -466,9 +466,14 @@ subroutine FAST_GetRotorPose(iTurb_c, iRotor_c, Position_c, DCM_c, RotDir_c, Rot
    RotDir_c   = int(Turbine(iTurb)%p_FAST%RotDirAry(iRotor), C_INT)
    RotSpeed_c = REAL(Turbine(iTurb)%p_FAST%RotSpeedMagAry(iRotor), C_DOUBLE)
 
-   ! Live blade-1 azimuth (ED I/O value); 0 if ED instance not committed for this rotor.
+   ! Live blade-1 azimuth and rotor speed (ED I/O values); 0 if ED instance not committed
+   ! for this rotor. RotSpeedMagAry is a 0 sentinel when the ED subfile value governs;
+   ! fall back to the committed ED output |Ω| so the getter does not return 0 in that case.
    if ( allocated(Turbine(iTurb)%ED%y) .and. iRotor <= size(Turbine(iTurb)%ED%y) ) then
       Azimuth_c = REAL(Turbine(iTurb)%ED%y(iRotor)%LSSTipPxa, C_DOUBLE)
+      if ( RotSpeed_c <= 0.0_C_DOUBLE ) then
+         RotSpeed_c = REAL( ABS(Turbine(iTurb)%ED%y(iRotor)%RotSpeed), C_DOUBLE )
+      end if
    end if
 
 end subroutine FAST_GetRotorPose
