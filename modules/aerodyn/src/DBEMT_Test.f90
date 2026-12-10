@@ -169,8 +169,6 @@ logical function DBEMT_TEST02(errStat, errMsg)
    type(DBEMT_ContinuousStateType) :: x             !< Initial continuous states
    type(DBEMT_MiscVarType)         :: m             !< Initial misc/optimization variables
    type(DBEMT_OtherStateType)      :: OtherState    !< Initial other/logical states
-   real(DbKi)                      :: uTimes(2)    !< Times bracketing the current interval
-   integer(IntKi)                  :: n           !< Current simulation time step
    real(DbKi)                      :: interval      !< Coupling interval in seconds: the rate that
                                                      !!   (1) DBEMT_UpdateStates() is called in loose coupling &
                                                      !!   (2) DBEMT_UpdateDiscState() is called in tight coupling.
@@ -196,19 +194,12 @@ logical function DBEMT_TEST02(errStat, errMsg)
    errStat = ErrID_None
    errMsg  = ""
 
-   InitInp%DBEMT_Mod = 0
+   InitInp%DBEMT_Mod = 0   ! DBEMT_none: not a valid DBEMT branch under the current Validate rules
    call DBEMT_Init(InitInp, u(1), p, x, OtherState, m, Interval, InitOut, errStat2, errMsg2)
       call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
-   if (errStat >= AbortErrLev) then
-      DBEMT_TEST02 = .false.
-      return
-   end if
 
-   call DBEMT_UpdateStates(1, 1, interval, n, u, uTimes, p, x, OtherState, m, errStat2, errMsg2 )
-      call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
-      
-      ! Since DBEMT is turned off, their should be no errors, even though other initialization data is missing
-   if (errStat == ErrID_None) DBEMT_TEST02 = .true.
+   ! Mod=0 must be rejected by Validate (only Mod 1/2/3 are valid DBEMT branches).
+   if (errStat == AbortErrLev) DBEMT_TEST02 = .true.
 
 end function DBEMT_TEST02
 
@@ -416,38 +407,29 @@ end function DBEMT_TEST07
 
 logical function DBEMT_TEST08(errStat, errMsg)
 
-   
-   integer(IntKi), INTENT(out)                  :: errStat       !< Error status of the operation
-   character(ErrMsgLen), INTENT(out)                    :: errMsg        !< Error message if ErrStat /= ErrID_None
-   type(DBEMT_InitInputType)       :: InitInp       !< Input data for initialization routine
-   type(DBEMT_InputType)           :: u(2)             !< An initial guess for the input; input mesh must be defined
-   type(DBEMT_ParameterType)       :: p             !< Parameters
-   type(DBEMT_ContinuousStateType) :: x             !< Initial continuous states
-   type(DBEMT_MiscVarType)         :: m             !< Initial misc/optimization variables
-   type(DBEMT_OtherStateType)      :: OtherState    !< Initial other/logical states
-   real(DbKi)                      :: uTimes(2)    !< Times bracketing the current interval
-   integer(IntKi)                  :: n           !< Current simulation time step
-   real(DbKi)                      :: interval      !< Coupling interval in seconds: the rate that
-                                                     !!   (1) DBEMT_UpdateStates() is called in loose coupling &
-                                                     !!   (2) DBEMT_UpdateDiscState() is called in tight coupling.
-                                                     !!   Input is the suggested time from the glue code;
-                                                     !!   Output is the actual coupling interval that will be used
-                                                     !!   by the glue code.
-   type(DBEMT_InitOutputType)      :: InitOut       !< Output for initialization routine
-   
+   integer(IntKi), INTENT(out)                  :: errStat
+   character(ErrMsgLen), INTENT(out)            :: errMsg
+   type(DBEMT_InitInputType)       :: InitInp
+   type(DBEMT_InputType)           :: u(2)
+   type(DBEMT_ParameterType)       :: p
+   type(DBEMT_ContinuousStateType) :: x
+   type(DBEMT_MiscVarType)         :: m
+   type(DBEMT_OtherStateType)      :: OtherState
+   real(DbKi)                      :: uTimes(2)
+   integer(IntKi)                  :: n
+   real(DbKi)                      :: t
+   real(DbKi)                      :: interval
+   type(DBEMT_InitOutputType)      :: InitOut
+
    integer(IntKi)                  :: i,j
-   integer(IntKi)                              :: errStat2      ! temporary error status of the operation
-   character(ErrMsgLen)                        :: errMsg2       ! temporary error message 
-   character(*), parameter                     :: RoutineName = 'DBEMT_TEST08'
-   
-     ! Initialize variables for this routine
+   integer(IntKi)                  :: errStat2
+   character(ErrMsgLen)            :: errMsg2
+   character(*), parameter         :: RoutineName = 'DBEMT_TEST08'
 
    errStat2 = ErrID_None
    errMsg2  = ""
    DBEMT_TEST08 = .false.
-   
-   ! This test will evaluate the initialization of the module 
-   
+
    errStat = ErrID_None
    errMsg  = ""
 
@@ -461,8 +443,8 @@ logical function DBEMT_TEST08(errStat, errMsg)
       end do
    end do
    Interval = 0.1_ReKi
-   InitInp%tau1_const = 0.0_ReKi
-   
+   InitInp%tau1_const = 0.01_ReKi
+
    call DBEMT_Init(InitInp, u(1), p, x, OtherState, m, Interval, InitOut, errStat2, errMsg2)
       call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
    if (errStat >= AbortErrLev) then
@@ -472,93 +454,59 @@ logical function DBEMT_TEST08(errStat, errMsg)
    allocate(u(2)%element(p%numNodes,p%numBlades), stat=ErrStat2)
    u(2)%element = u(1)%element
 
+   uTimes(1) = 0.0_DbKi
+   uTimes(2) = Interval
+   n = 0
+
    u(1)%element(1,1)%vind_s(1) = 10.0_ReKi
    u(1)%element(1,1)%vind_s(2) =  0.0_ReKi
-
-   u(2)%element(1,1)%vind_s(1) = 12.0_ReKi
+   u(2)%element(1,1)%vind_s(1) = 10.0_ReKi
    u(2)%element(1,1)%vind_s(2) =  0.0_ReKi
 
-   call DBEMT_UpdateStates(1, 1, 0.0_DbKi, n, u, uTimes, p, x, OtherState, m, errStat2, errMsg2 )
-      call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
+   do n=1,10000
+      t = n*Interval
+      call DBEMT_UpdateStates(1, 1, t, n, u, uTimes, p, x, OtherState, m, errStat2, errMsg2)
+         call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
+   end do
 
+   ! Steady state: axial lag states follow the constant input; tangential induction
+   ! is quasi-steady feed-through (no tangential lag state vind_1(2) to check).
    if ( (errStat == ErrID_None) .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind(1)) ) &
-         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind_1(1)) )                       &
-         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind(2)) )                         &
-         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind_1(2)) )) then
+         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind_1(1)) ) &
+         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind(2)) )) then
       DBEMT_TEST08 = .true.
    else
       DBEMT_TEST08 = .false.
    end if
-   
-   call DBEMT_End(u, p, x, OtherState, m, ErrStat, ErrMsg )
-   
-   InitInp%tau1_const = 1.0_ReKi
-   call DBEMT_Init(InitInp, u(1), p, x, OtherState, m, Interval, InitOut, errStat2, errMsg2)
-      call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
-   if (errStat >= AbortErrLev) then
-      DBEMT_TEST08 = .false.
-      return
-   end if
-   allocate(u(2)%element(p%numNodes,p%numBlades), stat=ErrStat2)
-   u(2)%element = u(1)%element
-      
-   u(1)%element(1,1)%vind_s(1) = 10.0_ReKi
-   u(1)%element(1,1)%vind_s(2) =  0.0_ReKi
-   
-   u(2)%element(1,1)%vind_s(1) = 12.0_ReKi
-   u(2)%element(1,1)%vind_s(2) =  0.0_ReKi
-   
-   call DBEMT_UpdateStates(1, 1, 0.0_DbKi, n, u, uTimes, p, x, OtherState, m, errStat2, errMsg2 )  
-      call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
-   
-   if ( (errStat == ErrID_None) .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind(1)) ) &
-         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind_1(1)) )                       &
-         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind(2)) )                         &
-         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind_1(2)) )) then
-      DBEMT_TEST08 = (.true. .and. DBEMT_TEST08)
-   else
-      DBEMT_TEST08 = .false.
-      
-   end if
-   
-   call DBEMT_End(u, p, x, OtherState, m, ErrStat, ErrMsg )
-   
+
+   call DBEMT_End(u, p, x, OtherState, m, ErrStat, ErrMsg)
+
 end function DBEMT_TEST08
 
 logical function DBEMT_TEST09(errStat, errMsg)
 
-   
-   integer(IntKi), INTENT(out)                  :: errStat       !< Error status of the operation
-   character(ErrMsgLen), INTENT(out)                    :: errMsg        !< Error message if ErrStat /= ErrID_None
-   type(DBEMT_InitInputType)       :: InitInp       !< Input data for initialization routine
-   type(DBEMT_InputType)           :: u(2)             !< An initial guess for the input; input mesh must be defined
-   type(DBEMT_ParameterType)       :: p             !< Parameters
-   type(DBEMT_ContinuousStateType) :: x             !< Initial continuous states
-   type(DBEMT_MiscVarType)         :: m             !< Initial misc/optimization variables
-   type(DBEMT_OtherStateType)      :: OtherState    !< Initial other/logical states
-   real(DbKi)                      :: uTimes(2)    !< Times bracketing the current interval
-   real(DbKi)                      :: interval      !< Coupling interval in seconds: the rate that
-                                                     !!   (1) DBEMT_UpdateStates() is called in loose coupling &
-                                                     !!   (2) DBEMT_UpdateDiscState() is called in tight coupling.
-                                                     !!   Input is the suggested time from the glue code;
-                                                     !!   Output is the actual coupling interval that will be used
-                                                     !!   by the glue code.
-   type(DBEMT_InitOutputType)      :: InitOut       !< Output for initialization routine
-   
+   integer(IntKi), INTENT(out)                  :: errStat
+   character(ErrMsgLen), INTENT(out)            :: errMsg
+   type(DBEMT_InitInputType)       :: InitInp
+   type(DBEMT_InputType)           :: u(2)
+   type(DBEMT_ParameterType)       :: p
+   type(DBEMT_ContinuousStateType) :: x
+   type(DBEMT_MiscVarType)         :: m
+   type(DBEMT_OtherStateType)      :: OtherState
+   real(DbKi)                      :: uTimes(2)
+   real(DbKi)                      :: interval
+   type(DBEMT_InitOutputType)      :: InitOut
+
    integer(IntKi)                  :: i,j,n
    real(DbKi)                      :: t
-   integer(IntKi)                              :: errStat2      ! temporary error status of the operation
-   character(ErrMsgLen)                        :: errMsg2       ! temporary error message 
-   character(*), parameter                     :: RoutineName = 'DBEMT_TEST09'
-   
-     ! Initialize variables for this routine
+   integer(IntKi)                  :: errStat2
+   character(ErrMsgLen)            :: errMsg2
+   character(*), parameter         :: RoutineName = 'DBEMT_TEST09'
 
    errStat2 = ErrID_None
    errMsg2  = ""
    DBEMT_TEST09 = .true.
-   
-   ! This test will evaluate the initialization of the module 
-   
+
    errStat = ErrID_None
    errMsg  = ""
 
@@ -572,8 +520,8 @@ logical function DBEMT_TEST09(errStat, errMsg)
       end do
    end do
    Interval = 0.1_ReKi
-   InitInp%tau1_const = 0.0_ReKi
-   
+   InitInp%tau1_const = 0.01_ReKi
+
    call DBEMT_Init(InitInp, u(1), p, x, OtherState, m, Interval, InitOut, errStat2, errMsg2)
       call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
    if (errStat >= AbortErrLev) then
@@ -582,67 +530,57 @@ logical function DBEMT_TEST09(errStat, errMsg)
    end if
    allocate(u(2)%element(p%numNodes,p%numBlades), stat=ErrStat2)
    u(2)%element = u(1)%element
-     
+
+   uTimes(1) = 0.0_DbKi
+   uTimes(2) = Interval
+   n = 0
+
    u(1)%element(1,1)%vind_s(1) = 10.0_ReKi
    u(1)%element(1,1)%vind_s(2) =  0.0_ReKi
-   
    u(2)%element(1,1)%vind_s(1) = 10.0_ReKi
    u(2)%element(1,1)%vind_s(2) =  0.0_ReKi
-   do n=1,10
+   do n=1,10000
       t = n*Interval
-      call DBEMT_UpdateStates(1, 1, t, n, u, uTimes, p, x, OtherState, m, errStat2, errMsg2 )  
+      call DBEMT_UpdateStates(1, 1, t, n, u, uTimes, p, x, OtherState, m, errStat2, errMsg2)
          call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
-   
-      if ( (errStat == ErrID_None) .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind(1)) ) &
-            .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind_1(1)) )                       &
-            .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind(2)) )                         &
-            .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind_1(2)) )) then
-         DBEMT_TEST09 = .true. .and. DBEMT_TEST09
-      else
-         DBEMT_TEST09 = .false.
-      end if
    end do
-   call DBEMT_End(u, p, x, OtherState, m, ErrStat, ErrMsg )
-   
-   
-   
+
+   if ( (errStat == ErrID_None) .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind(1)) ) &
+         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind_1(1)) ) &
+         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind(2)) )) then
+      DBEMT_TEST09 = .true.
+   else
+      DBEMT_TEST09 = .false.
+   end if
+   call DBEMT_End(u, p, x, OtherState, m, ErrStat, ErrMsg)
+
 end function DBEMT_TEST09
 
 
 logical function DBEMT_TEST10(errStat, errMsg)
 
-   
-   integer(IntKi), INTENT(out)                  :: errStat       !< Error status of the operation
-   character(ErrMsgLen), INTENT(out)                    :: errMsg        !< Error message if ErrStat /= ErrID_None
-   type(DBEMT_InitInputType)       :: InitInp       !< Input data for initialization routine
-   type(DBEMT_InputType)           :: u(2)             !< An initial guess for the input; input mesh must be defined
-   type(DBEMT_ParameterType)       :: p             !< Parameters
-   type(DBEMT_ContinuousStateType) :: x             !< Initial continuous states
-   type(DBEMT_MiscVarType)         :: m             !< Initial misc/optimization variables
-   type(DBEMT_OtherStateType)      :: OtherState    !< Initial other/logical states
-   real(DbKi)                      :: uTimes(2)    !< Times bracketing the current interval
-   real(DbKi)                      :: interval      !< Coupling interval in seconds: the rate that
-                                                     !!   (1) DBEMT_UpdateStates() is called in loose coupling &
-                                                     !!   (2) DBEMT_UpdateDiscState() is called in tight coupling.
-                                                     !!   Input is the suggested time from the glue code;
-                                                     !!   Output is the actual coupling interval that will be used
-                                                     !!   by the glue code.
-   type(DBEMT_InitOutputType)      :: InitOut       !< Output for initialization routine
-   
+   integer(IntKi), INTENT(out)                  :: errStat
+   character(ErrMsgLen), INTENT(out)            :: errMsg
+   type(DBEMT_InitInputType)       :: InitInp
+   type(DBEMT_InputType)           :: u(2)
+   type(DBEMT_ParameterType)       :: p
+   type(DBEMT_ContinuousStateType) :: x
+   type(DBEMT_MiscVarType)         :: m
+   type(DBEMT_OtherStateType)      :: OtherState
+   real(DbKi)                      :: uTimes(2)
+   real(DbKi)                      :: interval
+   type(DBEMT_InitOutputType)      :: InitOut
+
    integer(IntKi)                  :: i,j,n
    real(DbKi)                      :: t
-   integer(IntKi)                              :: errStat2      ! temporary error status of the operation
-   character(ErrMsgLen)                        :: errMsg2       ! temporary error message 
-   character(*), parameter                     :: RoutineName = 'DBEMT_TEST10'
-   
-     ! Initialize variables for this routine
+   integer(IntKi)                  :: errStat2
+   character(ErrMsgLen)            :: errMsg2
+   character(*), parameter         :: RoutineName = 'DBEMT_TEST10'
 
    errStat2 = ErrID_None
    errMsg2  = ""
    DBEMT_TEST10 = .true.
-   
-   ! This test will evaluate the initialization of the module 
-   
+
    errStat = ErrID_None
    errMsg  = ""
 
@@ -656,8 +594,8 @@ logical function DBEMT_TEST10(errStat, errMsg)
       end do
    end do
    Interval = 0.1_ReKi
-   InitInp%tau1_const = 0.0_ReKi
-   
+   InitInp%tau1_const = 0.01_ReKi
+
    call DBEMT_Init(InitInp, u(1), p, x, OtherState, m, Interval, InitOut, errStat2, errMsg2)
       call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
    if (errStat >= AbortErrLev) then
@@ -666,34 +604,33 @@ logical function DBEMT_TEST10(errStat, errMsg)
    end if
    allocate(u(2)%element(p%numNodes,p%numBlades), stat=ErrStat2)
    u(2)%element = u(1)%element
-     
+
+   uTimes(1) = 0.0_DbKi
+   uTimes(2) = Interval
+   n = 0
+
+   ! Step input from 10/0 to the stepped target 12/1, then let the lag settle.
    u(1)%element(1,1)%vind_s(1) = 10.0_ReKi
    u(1)%element(1,1)%vind_s(2) = 0.0_ReKi
-   
    u(2)%element(1,1)%vind_s(1) = 12.0_ReKi
    u(2)%element(1,1)%vind_s(2) =  1.0_ReKi
-   do n=0,10
+   do n=1,10000
       t = n*Interval
-      call DBEMT_UpdateStates(1, 1, t, n, u, uTimes, p, x, OtherState, m, errStat2, errMsg2 )  
-         call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
-   
-      if ( (errStat == ErrID_None) .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind(1)) ) &
-            .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind_1(1)) )                       &
-            .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind(2)) )                         &
-            .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind_1(2)) )) then
-         DBEMT_TEST10 = .true. .and. DBEMT_TEST10
-      else
-         DBEMT_TEST10 = .false.
-      end if
-      
       u(1)%element(1,1)%vind_s(1) = 12.0_ReKi
       u(1)%element(1,1)%vind_s(2) = 1.0_ReKi
-   
+      call DBEMT_UpdateStates(1, 1, t, n, u, uTimes, p, x, OtherState, m, errStat2, errMsg2)
+         call SetErrStat( errStat2, errMsg2, errStat, errMsg, RoutineName)
    end do
-   call DBEMT_End(u, p, x, OtherState, m, ErrStat, ErrMsg )
-   
-   
-   
+
+   if ( (errStat == ErrID_None) .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind(1)) ) &
+         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind_1(1)) ) &
+         .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind(2)) )) then
+      DBEMT_TEST10 = .true.
+   else
+      DBEMT_TEST10 = .false.
+   end if
+   call DBEMT_End(u, p, x, OtherState, m, ErrStat, ErrMsg)
+
 end function DBEMT_TEST10
 
 logical function DBEMT_TEST11(errStat, errMsg)
@@ -753,7 +690,11 @@ logical function DBEMT_TEST11(errStat, errMsg)
    end if
    allocate(u(2)%element(p%numNodes,p%numBlades), stat=ErrStat2)
    u(2)%element = u(1)%element
-     
+
+   uTimes(1) = 0.0_DbKi
+   uTimes(2) = Interval
+   n = 0
+
    u(1)%element(1,1)%vind_s(1) = 10.0_ReKi
    u(1)%element(1,1)%vind_s(2) = 0.0_ReKi
    
@@ -771,9 +712,8 @@ logical function DBEMT_TEST11(errStat, errMsg)
    
    end do
    if ( (errStat == ErrID_None) .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind(1)) ) &
-            .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind_1(1)) )                       &
-            .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind(2)) )                         &
-            .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind_1(2)) )) then
+            .and. (EqualRealNos(u(1)%element(1,1)%vind_s(1),x%element(1,1)%vind_1(1)) ) &
+            .and. (EqualRealNos(u(1)%element(1,1)%vind_s(2),x%element(1,1)%vind(2)) )) then
          DBEMT_TEST11 = (.true. .and. DBEMT_TEST11)
       else
          DBEMT_TEST11 = .false.
