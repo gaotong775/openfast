@@ -184,6 +184,7 @@ IMPLICIT NONE
     REAL(ReKi)  :: psiSkewOffset = 0.0_ReKi      !< Skew azimuth angle offset (relative to 90 deg) of the most downwind blade when chi0 is non-zero [rad]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: psi_s      !< Skew azimuth angle [rad]
     REAL(ReKi)  :: omega = 0.0_ReKi      !< Angular velocity of rotor [rad/s]
+    INTEGER(IntKi)  :: rotDir = 0_IntKi   !< Fixed rotor direction sign s ∈ {-1,+1}; 0 = derive from omega (#70) [-]
     REAL(ReKi)  :: TSR = 0.0_ReKi      !< Tip-speed ratio (to check if BEM should be turned off) [-]
     REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE  :: Vx      !< Local axial velocity at node [m/s]
     REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE  :: Vy      !< Local tangential velocity at node [m/s]
@@ -1483,6 +1484,7 @@ subroutine BEMT_CopyInput(SrcInputData, DstInputData, CtrlCode, ErrStat, ErrMsg)
       DstInputData%psi_s = SrcInputData%psi_s
    end if
    DstInputData%omega = SrcInputData%omega
+   DstInputData%rotDir = SrcInputData%rotDir
    DstInputData%TSR = SrcInputData%TSR
    if (allocated(SrcInputData%Vx)) then
       LB(1:2) = lbound(SrcInputData%Vx)
@@ -2232,6 +2234,7 @@ SUBROUTINE BEMT_Input_ExtrapInterp1(u1, u2, tin, u_out, tin_out, ErrStat, ErrMsg
       u_out%psi_s = a1*u1%psi_s + a2*u2%psi_s
    END IF ! check if allocated
    u_out%omega = a1*u1%omega + a2*u2%omega
+   u_out%rotDir = u1%rotDir
    u_out%TSR = a1*u1%TSR + a2*u2%TSR
    IF (ALLOCATED(u_out%Vx) .AND. ALLOCATED(u1%Vx)) THEN
       u_out%Vx = a1*u1%Vx + a2*u2%Vx
@@ -2334,6 +2337,7 @@ SUBROUTINE BEMT_Input_ExtrapInterp2(u1, u2, u3, tin, u_out, tin_out, ErrStat, Er
       u_out%psi_s = a1*u1%psi_s + a2*u2%psi_s + a3*u3%psi_s
    END IF ! check if allocated
    u_out%omega = a1*u1%omega + a2*u2%omega + a3*u3%omega
+   u_out%rotDir = u1%rotDir
    u_out%TSR = a1*u1%TSR + a2*u2%TSR + a3*u3%TSR
    IF (ALLOCATED(u_out%Vx) .AND. ALLOCATED(u1%Vx)) THEN
       u_out%Vx = a1*u1%Vx + a2*u2%Vx + a3*u3%Vx

@@ -89,7 +89,62 @@ real(ReKi) function ComputePhiWithInduction( Vx, Vy, a, aprime, cantAngle, xVelC
    
    
 end function ComputePhiWithInduction
+
+
+!----------------------------------------------------------------------------------------------------------------------------------
+!> Reverse-rotation gated principal-branch fold of the inflow angle phi (#69, option A).
+!! #70: fixed rotor direction rotDir (-1/+1) takes priority; when unset (0) fall back to an
+!! omega deadband. Forward (non-reverse) branch returns phi unchanged so stall/brake/windmill
+!! second-quadrant angles are never touched.
+real(ReKi) function FoldPhiReverse( phi, rotDir, omega )
+   real(ReKi), intent(in) :: phi, omega
+   integer(IntKi), intent(in) :: rotDir
+   ! Deadband: forward startup dips near-zero / slightly negative omega; threshold ~0.95 RPM.
+   real(ReKi), parameter :: OmegaDeadBand = 0.1_ReKi
+   logical :: reverseSpin
+
+   if ( rotDir /= 0_IntKi ) then
+      reverseSpin = ( rotDir < 0_IntKi )
+   else
+      reverseSpin = ( omega < -OmegaDeadBand )
+   end if
+
+   if ( reverseSpin ) then
+      if ( phi >  PiBy2 ) then
+         FoldPhiReverse = phi - 2.0_ReKi*PiBy2
+      else if ( phi < -PiBy2 ) then
+         FoldPhiReverse = phi + 2.0_ReKi*PiBy2
+      else
+         FoldPhiReverse = phi
+      end if
+   else
+      FoldPhiReverse = phi
+   end if
+
+end function FoldPhiReverse
  
+!----------------------------------------------------------------------------------------------------------------------------------
+!> Reverse-rotation spin sign (#96): mirrors the residual sRot gate, fixed rotDir
+!! priority then omega deadband. Forward (non-reverse) branch returns +1.
+real(ReKi) function spinDirSign( rotDir, omega )
+   integer(IntKi), intent(in) :: rotDir
+   real(ReKi),     intent(in) :: omega
+   real(ReKi), parameter :: OmegaDeadBand = 0.1_ReKi
+
+   if ( rotDir /= 0_IntKi ) then
+      if ( rotDir < 0_IntKi ) then
+         spinDirSign = -1.0_ReKi
+      else
+         spinDirSign =  1.0_ReKi
+      end if
+   else if ( omega < -OmegaDeadBand ) then
+      spinDirSign = -1.0_ReKi
+   else
+      spinDirSign =  1.0_ReKi
+   end if
+
+end function spinDirSign
+
 subroutine ComputePhiFromInductions(u, p, phi, axInduction, tanInduction)
    type(BEMT_InputType),         intent(in   ) :: u
    type(BEMT_ParameterType),     intent(in   ) :: p
@@ -1058,6 +1113,7 @@ subroutine UpdatePhi( u, p, phi, AFInfo, m, ValidPhi, errStat, errMsg )
 
       
    integer(IntKi)                                     :: i,j
+   real(ReKi)                                         :: sRot
    character(ErrMsgLen)                               :: errMsg2     ! temporary Error message if ErrStat /= ErrID_None
    integer(IntKi)                                     :: errStat2    ! temporary Error status of the operation
    character(*), parameter                            :: RoutineName = 'UpdatePhi'
@@ -1088,9 +1144,11 @@ subroutine UpdatePhi( u, p, phi, AFInfo, m, ValidPhi, errStat, errMsg )
          end do
       else
             ! We'll simply compute a geometrical phi based on both induction factors being 0.0
+         sRot = spinDirSign( u%rotDir, u%omega )
          do j = 1,p%numBlades ! Loop through all blades
             do i = 1,p%numBladeNodes ! Loop through the blade nodes / elements
-               phi(i,j) = ComputePhiWithInduction(u%Vx(i,j), u%Vy(i,j),  0.0_ReKi, 0.0_ReKi, u%cantAngle(i,j), u%xVelCorr(i,j) )
+               ! #107-b: geometric angle computed in the forward mirror frame (Vy_f=sRot*Vy), matching the residual solve frame.
+               phi(i,j) = FoldPhiReverse( ComputePhiWithInduction(u%Vx(i,j), sRot*u%Vy(i,j),  0.0_ReKi, 0.0_ReKi, u%cantAngle(i,j), u%xVelCorr(i,j) ), u%rotDir, u%omega )
             end do
          end do
          
@@ -1297,6 +1355,7 @@ subroutine BEMT_CalcOutput( t, u, p, x, xd, z, OtherState, AFInfo, y, m, errStat
    character(*), parameter                        :: RoutineName = 'BEMT_CalcOutput'
    
    type(AFI_OutputType)                           :: AFI_interp
+   real(ReKi)                                     :: sRot, phi_f, AoA_f, Cx_f, Cy_f
 
          ! Initialize some output values
    errStat = ErrID_None
@@ -1366,11 +1425,28 @@ subroutine BEMT_CalcOutput( t, u, p, x, xd, z, OtherState, AFInfo, y, m, errStat
       ! end if
       
    else
-            ! compute steady Airfoil Coefs
+            ! compute steady Airfoil Coefs (#96: evaluate in the forward mirror frame, consistent with the residual solve)
       do j = 1,p%numBlades ! Loop through all blades
          do i = 1,p%numBladeNodes ! Loop through the blade nodes / elements
-         
-            call AFI_ComputeAirfoilCoefs( y%AOA(i,j), y%Re(i,j), u%UserProp(i,j),  AFInfo(p%AFindx(i,j)), AFI_interp, errStat2, errMsg2 )
+
+            sRot  = spinDirSign( u%rotDir, u%omega )
+            if ( sRot > 0.0_ReKi ) then
+               phi_f = y%phi(i,j)
+            else
+               ! #100/#101: reflected-frame phi_f recomputed on the tangential velocity with the current inductions.
+               ! #107-a: y%tanInduction is stored in the signed rotor frame (sRot*ap_f); Vy_f=sRot*Vy is the
+               ! forward mirror frame. Reflect it back to the forward frame (ap_f=sRot*ap) before computing phi,
+               ! so the tangential induction and the reflected tangential velocity are in the same frame.
+               phi_f = ComputePhiWithInduction(u%Vx(i,j), sRot*u%Vy(i,j), y%axInduction(i,j), sRot*y%tanInduction(i,j), u%cantAngle(i,j), u%xVelCorr(i,j))
+            end if
+            if (p%BEM_Mod==BEMMod_2D) then
+               AoA_f = phi_f - sRot*u%theta(i,j)
+            else
+               call computeAirfoilOperatingAOA(p%BEM_Mod, phi_f, sRot*u%theta(i,j), u%cantAngle(i,j), u%toeAngle(i,j), AoA_f)
+            end if
+            y%AOA(i,j) = AoA_f
+
+            call AFI_ComputeAirfoilCoefs( AoA_f, y%Re(i,j), u%UserProp(i,j),  AFInfo(p%AFindx(i,j)), AFI_interp, errStat2, errMsg2 )
                if (ErrStat2 /= ErrID_None) then
                   call SetErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName//trim(NodeText(i,j)))
                   if (errStat >= AbortErrLev) return
@@ -1379,10 +1455,10 @@ subroutine BEMT_CalcOutput( t, u, p, x, xd, z, OtherState, AFInfo, y, m, errStat
             y%Cd(i,j) = AFI_interp%Cd
             y%Cm(i,j) = AFI_interp%Cm
             y%Cpmin(i,j) = AFI_interp%Cpmin
-         
+
          enddo             ! I - Blade nodes / elements
       enddo          ! J - All blades
-      
+
    end if
 
 
@@ -1391,19 +1467,33 @@ subroutine BEMT_CalcOutput( t, u, p, x, xd, z, OtherState, AFInfo, y, m, errStat
    !............................................
    do j = 1,p%numBlades ! Loop through all blades
       do i = 1,p%numBladeNodes ! Loop through the blade nodes / elements
-         ! Compute Cx, Cy given Cl, Cd and phi
+         ! Compute Cx, Cy given Cl, Cd and phi (#96: forward mirror frame; axial Cx is spin-symmetric,
+         ! tangential Cy maps back with sRot, matching the residual BEMTU_InductionWithResidual出口).
          ! NOTE: For these calculations we force the useAIDrag and useTIDrag flags to .TRUE.
+         sRot  = spinDirSign( u%rotDir, u%omega )
+         if ( sRot > 0.0_ReKi ) then
+            phi_f = y%phi(i,j)
+         else
+            ! #100/#101: reflected-frame phi_f recomputed on the tangential velocity with the current inductions.
+            ! #114 (W2): y%tanInduction is stored in the signed rotor frame (sRot*ap_f); reflect it back to the
+            ! forward frame (ap_f=sRot*ap) before computing phi, matching the airfoil-coefficient loop (:1440).
+            phi_f = ComputePhiWithInduction(u%Vx(i,j), sRot*u%Vy(i,j), y%axInduction(i,j), sRot*y%tanInduction(i,j), u%cantAngle(i,j), u%xVelCorr(i,j))
+         end if
          if(p%BEM_Mod==BEMMod_2D) then
-            call Transform_ClCd_to_CxCy( y%phi(i,j), .TRUE., .TRUE., y%Cl(i,j), y%Cd(i,j),y%Cx(i,j), y%Cy(i,j) )
+            call Transform_ClCd_to_CxCy( phi_f, .TRUE., .TRUE., y%Cl(i,j), y%Cd(i,j), Cx_f, Cy_f )
+            y%Cx(i,j)  = Cx_f
+            y%Cy(i,j)  = sRot*Cy_f
             y%Cz(i,j)  = 0.0_ReKi
             y%Cmx(i,j) = 0.0_ReKi
             y%Cmy(i,j) = 0.0_ReKi
             y%Cmz(i,j) = y%Cm(i,j)
          else
-            call Transform_ClCdCm_to_CxCyCzCmxCmyCmz( y%phi(i,j), u%theta(i,j), u%cantAngle(i,j),u%toeAngle(i,j), .TRUE., .TRUE., &
-                      y%AOA(i,j), y%Cl(i,j), y%Cd(i,j), y%Cm(i,j), y%Cx(i,j), y%Cy(i,j), y%Cz(i,j), y%Cmx(i,j), y%Cmy(i,j), y%Cmz(i,j) )
+            call Transform_ClCdCm_to_CxCyCzCmxCmyCmz( phi_f, sRot*u%theta(i,j), u%cantAngle(i,j),u%toeAngle(i,j), .TRUE., .TRUE., &
+                      y%AOA(i,j), y%Cl(i,j), y%Cd(i,j), y%Cm(i,j), Cx_f, Cy_f, y%Cz(i,j), y%Cmx(i,j), y%Cmy(i,j), y%Cmz(i,j) )
+            y%Cx(i,j)  = Cx_f
+            y%Cy(i,j)  = sRot*Cy_f
          endif
-            
+
       enddo             ! I - Blade nodes / elements
    enddo          ! J - All blades
 
@@ -2229,7 +2319,7 @@ subroutine BEMT_UnCoupledSolve(p, u, iBladeNode, jBlade, phi, AFInfo, ValidPhi, 
    character(*), parameter               :: RoutineName = 'BEMT_UnCoupledSolve'
    real(ReKi), parameter                 :: MsgLimit = 0.07_ReKi  !BEMT_epsilon2*100.0_ReKi don't print a message if we're within about 4 degrees of 0 or +/- pi/2 [bjj arbitrary number]
    
-   real(ReKi) :: f1, f_lower, f_upper, phiIn
+   real(ReKi) :: f1, f_lower, f_upper, phiIn, sRot
    real(ReKi) :: phi_lower(3), phi_upper(3)         ! upper and lower bounds for region of phi in which we are trying to find a solution to the BEM equations
    integer    :: i, TestRegionResult
    logical    :: IsValidSolution
@@ -2317,10 +2407,11 @@ subroutine BEMT_UnCoupledSolve(p, u, iBladeNode, jBlade, phi, AFInfo, ValidPhi, 
       end if 
       
    end do
-   
 
    if (.not. ValidPhi) then
-      phi = ComputePhiWithInduction(u%Vx(iBladeNode,jBlade), u%Vy(iBladeNode,jBlade),  0.0_ReKi, 0.0_ReKi, u%cantangle(iBladeNode,jBlade), u%xVelCorr(iBladeNode,jBlade))
+      sRot = spinDirSign( u%rotDir, u%omega )
+      ! #107-b: fallback geometric angle in the forward mirror frame (Vy_f=sRot*Vy), matching the residual solve frame.
+      phi = FoldPhiReverse( ComputePhiWithInduction(u%Vx(iBladeNode,jBlade), sRot*u%Vy(iBladeNode,jBlade),  0.0_ReKi, 0.0_ReKi, u%cantangle(iBladeNode,jBlade), u%xVelCorr(iBladeNode,jBlade)), u%rotDir, u%omega )
       
       if (abs(phi)>MsgLimit .and. abs(abs(phi)-PiBy2) > MsgLimit ) then
          if (FirstWarn) then
@@ -2398,6 +2489,7 @@ subroutine SetInputs_for_UA_AllNodes(u, p, phi, axInduction, tanInduction, u_UA)
    type(UA_InputType),           intent(  out) :: u_UA(:,:)
 
    INTEGER(IntKi)                              :: i, j
+   real(ReKi)                                  :: sRot, phi_loc, Vy_f, theta_f, ap_f
 
    if ( p%useInduction ) then
       !............................................
@@ -2405,20 +2497,38 @@ subroutine SetInputs_for_UA_AllNodes(u, p, phi, axInduction, tanInduction, u_UA)
       !............................................
       do j = 1,p%numBlades ! Loop through all blades
          do i = 1,p%numBladeNodes ! Loop through the blade nodes / elements
-            phi(i,j) = ComputePhiWithInduction( u%Vx(i,j), u%Vy(i,j),  axInduction(i,j), tanInduction(i,j), u%cantAngle(i,j), u%xVelCorr(i,j) )
+            phi(i,j) = FoldPhiReverse( ComputePhiWithInduction( u%Vx(i,j), u%Vy(i,j),  axInduction(i,j), tanInduction(i,j), u%cantAngle(i,j), u%xVelCorr(i,j) ), u%rotDir, u%omega )
          enddo             ! I - Blade nodes / elements
       enddo          ! J - All blades
    end if
-   
+
    !............................................
    ! unsteady aero inputs (AoA, Vrel, Re)
+   ! #128 (W1): UA inputs are assembled in the forward mirror frame, matching the quasi-steady
+   ! residual/output frame (#100/#101/#107/#114). The stored tangential induction (tanInduction) and
+   ! tangential velocity (Vy) are in the signed rotor frame (sRot*ap_f, sRot*Vy_f); reflect both back to
+   ! the forward frame before computing alpha, v_ac and Re. Axial induction is spin-symmetric and is not
+   ! mirrored. Theta (pitch/twist) is likewise reflected to the forward frame.
    !............................................
    do j = 1,p%numBlades ! Loop through all blades
       do i = 1,p%numBladeNodes ! Loop through the blade nodes / elements
-      
+
+         sRot = spinDirSign( u%rotDir, u%omega )
+         if ( sRot > 0.0_ReKi ) then
+            Vy_f    = u%Vy(i,j)
+            theta_f = u%theta(i,j)
+            ap_f    = tanInduction(i,j)
+            phi_loc = phi(i,j)
+         else
+            Vy_f    = sRot*u%Vy(i,j)
+            theta_f = sRot*u%theta(i,j)
+            ap_f    = sRot*tanInduction(i,j)
+            phi_loc = ComputePhiWithInduction( u%Vx(i,j), Vy_f, axInduction(i,j), ap_f, u%cantAngle(i,j), u%xVelCorr(i,j) )
+         end if
+
             ! Compute AoA, Re, Vrel (inputs to UA) based on current values of axInduction, tanInduction:
-         call SetInputs_for_UA(p%BEM_Mod, phi(i,j), u%theta(i,j), u%cantAngle(i,j), u%toeAngle(i,j), axInduction(i,j), tanInduction(i,j), p%chord(i,j), u%Vx(i,j), u%Vy(i,j), u%Vz(i,j), u%omega_z(i,j), p%kinVisc, u%UserProp(i,j), u%xVelCorr(i,j), u_UA(i,j))
-         
+         call SetInputs_for_UA(p%BEM_Mod, phi_loc, theta_f, u%cantAngle(i,j), u%toeAngle(i,j), axInduction(i,j), ap_f, p%chord(i,j), u%Vx(i,j), Vy_f, u%Vz(i,j), u%omega_z(i,j), p%kinVisc, u%UserProp(i,j), u%xVelCorr(i,j), u_UA(i,j))
+
       end do
    end do
 

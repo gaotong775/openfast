@@ -365,6 +365,9 @@ real(ReKi) function BEMTU_InductionWithResidual(p, u, i, j, phi, AFInfo, IsValid
    real(ReKi)                            :: AOA  ! angle of attack
    real(ReKi)                            :: axInduction
    real(ReKi)                            :: tanInduction
+   real(ReKi)                            :: sRot   !< rotor spin sign (+1 / -1) for reverse-rotation mirror frame
+   real(ReKi)                            :: Vy_f   !< forward-frame tangential velocity
+   real(ReKi)                            :: phi_f  !< forward-frame inflow angle
 
    real(ReKi)                            :: F  !< tip/hub loss factor
    real(ReKi)                            :: Re
@@ -378,6 +381,7 @@ real(ReKi) function BEMTU_InductionWithResidual(p, u, i, j, phi, AFInfo, IsValid
    ErrMsg  = ""
    ResidualVal = 0.0_ReKi
    IsValidSolution = .true.
+   sRot = 1.0_ReKi
    
    ! Optional outputs
    F  = 1._ReKi
@@ -397,11 +401,32 @@ real(ReKi) function BEMTU_InductionWithResidual(p, u, i, j, phi, AFInfo, IsValid
       tanInduction =  0.0_ReKi
    else !if ( (.NOT. VelocityIsZero(Vx)) .AND. (.NOT. VelocityIsZero(Vy)) ) then 
        
-      ! Compute operating conditions in the airfoil reference frame
-      call computeAirfoilOperatingAOA(p%BEM_Mod, phi, u%theta(i,j), u%cantAngle(i,j), u%toeAngle(i,j), AOA )
+      ! --- Reverse-rotation mirror frame (#68, option A): reflect tangential axis to a forward frame ---
+      ! #70: fixed rotor direction sign rotDir takes priority; fall back to omega deadband when unset.
+      if ( u%rotDir /= 0_IntKi ) then
+         if ( u%rotDir < 0_IntKi ) then
+            sRot = -1.0_ReKi
+         else
+            sRot =  1.0_ReKi
+         end if
+      else if ( u%omega < -0.1_ReKi ) then
+         sRot = -1.0_ReKi
+      else
+         sRot =  1.0_ReKi
+      end if
+      if ( EqualRealNos(sRot, 0.0_ReKi) ) sRot = sign(1.0_ReKi, u%Vy(i,j))
+      if ( EqualRealNos(sRot, 0.0_ReKi) ) sRot = 1.0_ReKi
+      Vy_f  = sRot*u%Vy(i,j)
+      ! #106 A/B: Vy is already reflected to the forward frame Vy_f; the searched phi is already
+      ! interpreted in that forward frame, so phi_f=phi. The extra sRot*phi was a double reflection
+      ! that flipped the forward-frame positive angle to negative (wrong momentumRegion, k spike,
+      ! Cy_f sign reversal). Tangential induction/coefficient still map back via sRot on exit.
+      phi_f = phi
+
+      call computeAirfoilOperatingAOA(p%BEM_Mod, phi_f, sRot*u%theta(i,j), u%cantAngle(i,j), u%toeAngle(i,j), AOA )
 
    ! FIX ME: Note that the Re used here is computed assuming axInduction and tanInduction are 0. Is that a problem for 2D Re interpolation on airfoils? or should update solve method to take this into account?
-      call GetReynoldsNumber(p%BEM_Mod, 0.0_ReKi, 0.0_ReKi, u%Vx(i,j), u%Vy(i,j), u%Vz(i,j), p%chord(i,j), p%kinVisc, u%theta(i,j), phi, u%cantAngle(i,j), u%toeAngle(i,j),  Re)
+      call GetReynoldsNumber(p%BEM_Mod, 0.0_ReKi, 0.0_ReKi, u%Vx(i,j), Vy_f, u%Vz(i,j), p%chord(i,j), p%kinVisc, sRot*u%theta(i,j), phi_f, u%cantAngle(i,j), u%toeAngle(i,j),  Re)
 
 
       call AFI_ComputeAirfoilCoefs( AOA, Re, u%UserProp(i,j),  AFInfo, AFI_interp, errStat2, errMsg2 )
@@ -412,9 +437,9 @@ real(ReKi) function BEMTU_InductionWithResidual(p, u, i, j, phi, AFInfo, IsValid
       !    BEMMod_2D: Cx = Cxw       and  Cy = - Cyw
       !    BEMMod_3D: Cx = cn = Cxp  and  Cy = ct =-Cyp
       if(p%BEM_Mod==BEMMod_2D) then
-          call Transform_ClCd_to_CxCy( phi, p%useAIDrag, p%useTIDrag, AFI_interp%Cl, AFI_interp%Cd, Cx, Cy )  
+          call Transform_ClCd_to_CxCy( phi_f, p%useAIDrag, p%useTIDrag, AFI_interp%Cl, AFI_interp%Cd, Cx, Cy )
       else
-          call Transform_ClCdCm_to_CxCyCzCmxCmyCmz( phi, u%theta(i,j), u%cantAngle(i,j), u%toeAngle(i,j), p%useAIDrag, p%useTIDrag, &
+          call Transform_ClCdCm_to_CxCyCzCmxCmyCmz( phi_f, sRot*u%theta(i,j), u%cantAngle(i,j), u%toeAngle(i,j), p%useAIDrag, p%useTIDrag, &
                AOA, AFI_interp%Cl, AFI_interp%Cd, AFI_interp%Cm, Cx, Cy, Cz, dumX, dumY, dumZ )
       endif
       
@@ -424,19 +449,22 @@ real(ReKi) function BEMTU_InductionWithResidual(p, u, i, j, phi, AFInfo, IsValid
       ! Prandtl's tip and hub loss factor:
       !.....................................................
       ! Note: cantAngle is 0 for BEMMod_2D
-      F = getHubTipLossCorrection(p%BEM_Mod, p%useHubLoss, p%useTipLoss, p%hubLossConst(i,j), p%tipLossConst(i,j), phi, u%cantAngle(i,j) )
+      F = getHubTipLossCorrection(p%BEM_Mod, p%useHubLoss, p%useTipLoss, p%hubLossConst(i,j), p%tipLossConst(i,j), phi_f, u%cantAngle(i,j) )
       F = max(F,0.0001_ReKi)
       
          ! Determine axInduction, tanInduction for the current Cl, Cd, phi
       if(p%BEM_Mod==BEMMod_2D) then
-          call inductionFactors0(p%numBlades, u%rlocal(i,j), p%chord(i,j), phi, Cx, Cy, u%Vx(i,j), u%Vy(i,j), F, p%useTanInd, &
+          call inductionFactors0(p%numBlades, u%rlocal(i,j), p%chord(i,j), phi_f, Cx, Cy, u%Vx(i,j), Vy_f, F, p%useTanInd, &
                               ResidualVal, axInduction, tanInduction, IsValidSolution, k, kp)
       else
-          call inductionFactors2(p%BEM_Mod, p%numBlades, u%rlocal(i,j), p%chord(i,j), phi, Cx, Cy, u%Vx(i,j), u%Vy(i,j), u%drdz(i,j), u%cantAngle(i,j), F, u%CHI0, p%useTanInd, &
+          call inductionFactors2(p%BEM_Mod, p%numBlades, u%rlocal(i,j), p%chord(i,j), phi_f, Cx, Cy, u%Vx(i,j), Vy_f, u%drdz(i,j), u%cantAngle(i,j), F, u%CHI0, p%useTanInd, &
                               ResidualVal, axInduction, tanInduction, p%MomentumCorr, u%xVelCorr(i,j), IsValidSolution, k, kp )
 
       endif
-      
+
+      ! Map tangential induction back to the signed rotor frame; axial induction a is spin-symmetric
+      tanInduction = sRot*tanInduction
+
    end if
       
    if (present(a )) a  = axInduction
@@ -444,7 +472,7 @@ real(ReKi) function BEMTU_InductionWithResidual(p, u, i, j, phi, AFInfo, IsValid
    if (present(k_out )) k_out  = k
    if (present(kp_out)) kp_out = kp
    if (present(Cx_out)) Cx_out = Cx
-   if (present(Cy_out)) Cy_out = Cy
+   if (present(Cy_out)) Cy_out = sRot*Cy
    if (present(F_out))  F_out = F
    
 end function BEMTU_InductionWithResidual

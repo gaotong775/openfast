@@ -32,7 +32,62 @@ MODULE AeroDyn_IO
 
    type(ProgDesc), parameter  :: AD_Ver = ProgDesc( 'AeroDyn', '', '' )
    character(*),   parameter  :: AD_Nickname = 'AD'
-      
+
+   ! F3-C B-3: inert channel-family descriptor registry, built once in
+   ! AD_InitChannelDescriptors after parameter validation. SetOutParam name resolution
+   ! and the active output path are unchanged in this skeleton increment.
+   TYPE(ChFamilyType), SAVE, DIMENSION(:), ALLOCATABLE :: ChanFam
+
+   ! B-3c: runtime two-zone slot arrays for families that stop at legacy 3 blades.
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBAzimuth(:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBPitch(:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNAlpha(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNAxInd(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNCd(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNCl(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNClrnc(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNCm(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNCn(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNCpmin(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNCt(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNCurve(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNCx(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNCy(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNDynP(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNFbn(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNFbs(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNFbt(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNFd(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNFl(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNFn(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNFt(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNFx(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNFy(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNGam(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNM(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNMbn(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNMbs(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNMbt(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNMm(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNPhi(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNRe(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNSgCav(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNSigCr(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNSTVx(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNSTVy(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNSTVz(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNTheta(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNTnInd(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNVDisx(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNVDisy(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNVDisz(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNVIndx(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNVIndy(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNVRel(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNVUndx(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNVUndy(:,:)
+   INTEGER(IntKi), SAVE, ALLOCATABLE :: RBNVUndz(:,:)
+
 
   
      
@@ -112,6 +167,12 @@ SUBROUTINE Calc_WriteOutput( p, p_AD, u, RotInflow, x, m, m_AD, y, OtherState, x
    REAL(ReKi)                                   :: force(3)
    REAL(ReKi)                                   :: moment(3)
    REAL(ReKi)                                   :: denom, rmax, omega
+   REAL(ReKi)                                   :: vtip, lambda
+   LOGICAL                                      :: isHover
+   ! E6: near-hover advance-ratio (mu = |V_dot_x|/(|omega| rmax)) threshold. Below this
+   ! the rotor is thrusting primarily by rotation; coefficients are normalized on the
+   ! tip-speed scale instead of the forward-flight dynamic-pressure scale.
+   REAL(ReKi), PARAMETER :: LambdaHover = 0.05_ReKi
    REAL(ReKi)                                   :: ct, st ! cosine, sine of theta
    REAL(ReKi)                                   :: cp, sp ! cosine, sine of phi
       
@@ -251,57 +312,57 @@ CONTAINS
       end if
 
          ! blade outputs
-      do k=1,min(p%numBlades,AD_MaxBl_Out)    ! limit this
+      do k=1,p%numBlades    ! limit this
          do beta=1,p%NBlOuts
             j=p%BlOutNd(beta)
 
             tmp = matmul( m%orientationAnnulus(:,:,j,k), RotInflow%Blade(k)%InflowVel(:,j) )
-            m%AllOuts( BNVUndx(beta,k) ) = tmp(1)
-            m%AllOuts( BNVUndy(beta,k) ) = tmp(2)
-            m%AllOuts( BNVUndz(beta,k) ) = tmp(3)
+            m%AllOuts( RBNVUndx(beta,k) ) = tmp(1)
+            m%AllOuts( RBNVUndy(beta,k) ) = tmp(2)
+            m%AllOuts( RBNVUndz(beta,k) ) = tmp(3)
 
             tmp = matmul( m%orientationAnnulus(:,:,j,k), m%DisturbedInflow(:,j,k) )
-            m%AllOuts( BNVDisx(beta,k) ) = tmp(1)
-            m%AllOuts( BNVDisy(beta,k) ) = tmp(2)
-            m%AllOuts( BNVDisz(beta,k) ) = tmp(3)
+            m%AllOuts( RBNVDisx(beta,k) ) = tmp(1)
+            m%AllOuts( RBNVDisy(beta,k) ) = tmp(2)
+            m%AllOuts( RBNVDisz(beta,k) ) = tmp(3)
 
             tmp = matmul( m%orientationAnnulus(:,:,j,k), u%BladeMotion(k)%TranslationVel(:,j) )
-            m%AllOuts( BNSTVx( beta,k) ) = tmp(1)
-            m%AllOuts( BNSTVy( beta,k) ) = tmp(2)
-            m%AllOuts( BNSTVz( beta,k) ) = tmp(3)
+            m%AllOuts( RBNSTVx( beta,k) ) = tmp(1)
+            m%AllOuts( RBNSTVy( beta,k) ) = tmp(2)
+            m%AllOuts( RBNSTVz( beta,k) ) = tmp(3)
          
-            m%AllOuts( BNCurve(beta,k) ) = m%Cant(j,k)*R2D
+            m%AllOuts( RBNCurve(beta,k) ) = m%Cant(j,k)*R2D
                   
-            m%AllOuts( BNSigCr(   beta,k) ) = m%SigmaCavitCrit(j,k)
-            m%AllOuts( BNSgCav(   beta,k) ) = m%SigmaCavit(j,k)
+            m%AllOuts( RBNSigCr(   beta,k) ) = m%SigmaCavitCrit(j,k)
+            m%AllOuts( RBNSgCav(   beta,k) ) = m%SigmaCavit(j,k)
 
          end do ! nodes
       end do ! blades
 
       if ( p%MHK /= MHK_None ) then
-         do k=1,min(p%numBlades,AD_MaxBl_Out)    ! limit this
+         do k=1,p%numBlades    ! limit this
             do beta=1,p%NBlOuts
                j=p%BlOutNd(beta)
 
                tmp = matmul( u%BladeMotion(k)%Orientation(:,:,j), m%BladeBuoyLoad(k)%Force(:,j) )
-               m%AllOuts( BNFbn(beta,k) ) = tmp(1)
-               m%AllOuts( BNFbt(beta,k) ) = tmp(2)
-               m%AllOuts( BNFbs(beta,k) ) = tmp(3)
+               m%AllOuts( RBNFbn(beta,k) ) = tmp(1)
+               m%AllOuts( RBNFbt(beta,k) ) = tmp(2)
+               m%AllOuts( RBNFbs(beta,k) ) = tmp(3)
 
                tmp = matmul( u%BladeMotion(k)%Orientation(:,:,j), m%BladeBuoyLoad(k)%Moment(:,j) )
-               m%AllOuts( BNMbn(beta,k) ) = tmp(1)
-               m%AllOuts( BNMbt(beta,k) ) = tmp(2)
-               m%AllOuts( BNMbs(beta,k) ) = tmp(3)
+               m%AllOuts( RBNMbn(beta,k) ) = tmp(1)
+               m%AllOuts( RBNMbt(beta,k) ) = tmp(2)
+               m%AllOuts( RBNMbs(beta,k) ) = tmp(3)
             end do ! nodes
          end do ! blades
       end if
       
       ! blade node tower clearance (requires tower influence calculation):
       if (p%TwrPotent /= TwrPotent_none .or. p%TwrShadow /= TwrShadow_none) then
-         do k=1,min(p%numBlades,AD_MaxBl_Out)
+         do k=1,p%numBlades
             do beta=1,p%NBlOuts
                j=p%BlOutNd(beta)
-               m%AllOuts( BNClrnc( beta,k) ) = m%TwrClrnc(j,k)
+               m%AllOuts( RBNClrnc( beta,k) ) = m%TwrClrnc(j,k)
             end do
          end do
       end if
@@ -382,17 +443,61 @@ CONTAINS
       end do  ! k=blades
    
          ! rotor outputs
-      if ( abs( m%V_dot_x ) < 0.04_ReKi .or. p%NumBlades == 0 ) then ! < 0.018 is close to "v_dot_x**3 not equal to 0" (cubed because of Cp denominator)
+      ! E6: classify hover vs forward by advance ratio mu = |V_dot_x|/(|omega| rmax),
+      ! replacing the legacy absolute-inflow gate (0.04 m/s) that misclassified a
+      ! near-hover rotor with a small but nonzero prescribed inflow (e.g. G4 0.05 m/s,
+      ! mu ~ 6e-4) into the forward-flight branch and amplified Ct/Cq/Cp through the
+      ! vanishing V_x^2 dynamic-pressure scale.
+      vtip = abs(omega)*rmax
+      isHover = .FALSE.
+      IF ( p%NumBlades == 0 ) THEN
+         isHover = .TRUE.
+      ELSE IF ( abs(m%V_dot_x) < 0.04_ReKi ) THEN
+         isHover = .TRUE.                                   ! legacy numerical near-zero guard
+      ELSE IF ( vtip > 1.0e-6_ReKi ) THEN
+         lambda = abs(m%V_dot_x)/vtip
+         isHover = ( lambda < LambdaHover )
+      END IF
+
+      IF ( isHover ) THEN
+         ! E6: hover / near-zero inflow branch. The forward-flight dynamic-pressure scale (V_x) vanishes, so
+         ! normalize rotor thrust/torque by the tip-speed scale  rho*A*(omega*rmax)^2 instead of forcing zero.
+         ! Cp is left zero (hover power coefficient not meaningful); figure of merit and induced velocity are
+         ! evaluated from the rotor thrust / power / vi (post-process or dedicated hover channels, see E6 note).
+         denom = p%AirDens * m%AllOuts( RtArea ) * ( omega*rmax )**2
+         if ( omega*rmax > 1.0e-6_ReKi .and. m%AllOuts(RtArea) > 1.0e-6_ReKi ) then
+            m%AllOuts( RtAeroCt ) = m%AllOuts( RtAeroFxh ) / denom
+            m%AllOuts( RtAeroCq ) = m%AllOuts( RtAeroMxh ) / ( denom*rmax )
+         else
+            m%AllOuts( RtAeroCt ) = 0.0_ReKi
+            m%AllOuts( RtAeroCq ) = 0.0_ReKi
+         end if
          m%AllOuts( RtAeroCp ) = 0.0_ReKi
-         m%AllOuts( RtAeroCq ) = 0.0_ReKi
-         m%AllOuts( RtAeroCt ) = 0.0_ReKi
+
+         ! E6: hover momentum-theory induced velocity and figure of merit.
+         ! vi = sqrt(|T|/(2 rho A));  FM = |T|^(3/2)/(sqrt(2 rho A)|P|)  (P ~ 0 => FM = 0).
+         if ( m%AllOuts(RtArea) > 1.0e-6_ReKi .and. p%AirDens > 1.0e-6_ReKi ) then
+            m%AllOuts( RtAeroVi ) = sqrt( abs(m%AllOuts(RtAeroFxh)) / (2.0_ReKi*p%AirDens*m%AllOuts(RtArea)) )
+            if ( abs(m%AllOuts(RtAeroPwr)) > 1.0e-6_ReKi ) then
+               m%AllOuts( RtAeroFM ) = abs(m%AllOuts(RtAeroFxh))**1.5_ReKi / &
+                                       ( sqrt(2.0_ReKi*p%AirDens*m%AllOuts(RtArea)) * abs(m%AllOuts(RtAeroPwr)) )
+            else
+               m%AllOuts( RtAeroFM ) = 0.0_ReKi
+            end if
+         else
+            m%AllOuts( RtAeroVi ) = 0.0_ReKi
+            m%AllOuts( RtAeroFM ) = 0.0_ReKi
+         end if
       else
          denom = 0.5*p%AirDens*m%AllOuts( RtArea )*m%V_dot_x**2
          !denom = 0.5 * p%AirDens * (pi * rmax**2) * m%V_dot_x**2
-      
+
          m%AllOuts( RtAeroCp ) = m%AllOuts( RtAeroPwr ) / (denom * m%V_dot_x)
          m%AllOuts( RtAeroCq ) = m%AllOuts( RtAeroMxh ) / (denom * rmax )
          m%AllOuts( RtAeroCt ) = m%AllOuts( RtAeroFxh ) /  denom
+         ! E6: vi/FM are hover scalars; not evaluated in forward flight.
+         m%AllOuts( RtAeroVi ) = 0.0_ReKi
+         m%AllOuts( RtAeroFM ) = 0.0_ReKi
       end if
       
 
@@ -423,7 +528,7 @@ CONTAINS
  
 
       ! Induced velocity in Global
-      do k=1,min(p%numBlades,3)
+      do k=1,p%numBlades
          do j=1,u%BladeMotion(k)%NNodes
             !if(p%BEM_Mod==BEMMod_2D) then
             ! NOTE: if BEMMod_2D:   x & y are in "w" system (WithoutSweepPitchTwist)
@@ -436,57 +541,57 @@ CONTAINS
 
    
          ! blade outputs
-      do k=1,min(p%numBlades,AD_MaxBl_Out)    ! limit this
-         m%AllOuts( BAzimuth(k) ) = MODULO( m%BEMT_u(indx)%psi_s(k)*R2D, 360.0_ReKi )
-       ! m%AllOuts( BPitch(  k) ) = calculated in SetInputsForBEMT
+      do k=1,p%numBlades    ! limit this
+         m%AllOuts( RBAzimuth(k) ) = MODULO( m%BEMT_u(indx)%psi_s(k)*R2D, 360.0_ReKi )
+       ! m%AllOuts( RBPitch(  k) ) = calculated in SetInputsForBEMT
       
          do beta=1,p%NBlOuts
          
             j=p%BlOutNd(beta)
                   
-            m%AllOuts( BNVrel( beta,k) ) = m%BEMT_y%Vrel(j,k)
-            m%AllOuts( BNDynP( beta,k) ) = 0.5 * p%airDens * m%BEMT_y%Vrel(j,k)**2
-            m%AllOuts( BNRe(   beta,k) ) = p%BEMT%chord(j,k) * m%BEMT_y%Vrel(j,k) / p%KinVisc / 1.0E6
-            m%AllOuts( BNM(    beta,k) ) = m%BEMT_y%Vrel(j,k) / p%SpdSound
+            m%AllOuts( RBNVRel( beta,k) ) = m%BEMT_y%Vrel(j,k)
+            m%AllOuts( RBNDynP( beta,k) ) = 0.5 * p%airDens * m%BEMT_y%Vrel(j,k)**2
+            m%AllOuts( RBNRe(   beta,k) ) = p%BEMT%chord(j,k) * m%BEMT_y%Vrel(j,k) / p%KinVisc / 1.0E6
+            m%AllOuts( RBNM(    beta,k) ) = m%BEMT_y%Vrel(j,k) / p%SpdSound
 
-            m%AllOuts( BNVIndx(beta,k) ) = - m%BEMT_u(indx)%Vx(j,k) * m%BEMT_y%axInduction( j,k)
-            m%AllOuts( BNVIndy(beta,k) ) =   m%BEMT_u(indx)%Vy(j,k) * m%BEMT_y%tanInduction(j,k)
+            m%AllOuts( RBNVIndx(beta,k) ) = - m%BEMT_u(indx)%Vx(j,k) * m%BEMT_y%axInduction( j,k)
+            m%AllOuts( RBNVIndy(beta,k) ) =   m%BEMT_u(indx)%Vy(j,k) * m%BEMT_y%tanInduction(j,k)
 
-            m%AllOuts( BNAxInd(beta,k) ) = m%BEMT_y%axInduction(j,k)
-            m%AllOuts( BNTnInd(beta,k) ) = m%BEMT_y%tanInduction(j,k)
+            m%AllOuts( RBNAxInd(beta,k) ) = m%BEMT_y%axInduction(j,k)
+            m%AllOuts( RBNTnInd(beta,k) ) = m%BEMT_y%tanInduction(j,k)
 
-            m%AllOuts( BNAlpha(beta,k) ) = Rad2M180to180Deg( m%BEMT_y%phi(j,k) - m%BEMT_u(indx)%theta(j,k) )
-            m%AllOuts( BNTheta(beta,k) ) = m%BEMT_u(indx)%theta(j,k)*R2D
-            m%AllOuts( BNPhi(  beta,k) ) = m%BEMT_y%phi(j,k)*R2D
+            m%AllOuts( RBNAlpha(beta,k) ) = Rad2M180to180Deg( m%BEMT_y%phi(j,k) - m%BEMT_u(indx)%theta(j,k) )
+            m%AllOuts( RBNTheta(beta,k) ) = m%BEMT_u(indx)%theta(j,k)*R2D
+            m%AllOuts( RBNPhi(  beta,k) ) = m%BEMT_y%phi(j,k)*R2D
 
-            m%AllOuts( BNCpmin(   beta,k) ) = m%BEMT_y%Cpmin(j,k)
-   !         m%AllOuts( BNSigCr(   beta,k) ) = m%SigmaCavitCrit(j,k)
-   !         m%AllOuts( BNSgCav(   beta,k) ) = m%SigmaCavit(j,k)
+            m%AllOuts( RBNCpmin(   beta,k) ) = m%BEMT_y%Cpmin(j,k)
+   !         m%AllOuts( RBNSigCr(   beta,k) ) = m%SigmaCavitCrit(j,k)
+   !         m%AllOuts( RBNSgCav(   beta,k) ) = m%SigmaCavit(j,k)
 
-            !m%AllOuts( BNCl(   beta,k) ) = m%BEMT_y%Cl(j,k)
-            !m%AllOuts( BNCd(   beta,k) ) = m%BEMT_y%Cd(j,k)
+            !m%AllOuts( RBNCl(   beta,k) ) = m%BEMT_y%Cl(j,k)
+            !m%AllOuts( RBNCd(   beta,k) ) = m%BEMT_y%Cd(j,k)
             cp=cos(m%BEMT_y%phi(j,k))
             sp=sin(m%BEMT_y%phi(j,k))
-            m%AllOuts( BNCl(   beta,k) ) = m%BEMT_y%Cx(j,k)*cp + m%BEMT_y%Cy(j,k)*sp
-            m%AllOuts( BNCd(   beta,k) ) = m%BEMT_y%Cx(j,k)*sp - m%BEMT_y%Cy(j,k)*cp
-            m%AllOuts( BNCm(   beta,k) ) = m%BEMT_y%Cm(j,k)
-            m%AllOuts( BNCx(   beta,k) ) = m%BEMT_y%Cx(j,k)
-            m%AllOuts( BNCy(   beta,k) ) = m%BEMT_y%Cy(j,k)
+            m%AllOuts( RBNCl(   beta,k) ) = m%BEMT_y%Cx(j,k)*cp + m%BEMT_y%Cy(j,k)*sp
+            m%AllOuts( RBNCd(   beta,k) ) = m%BEMT_y%Cx(j,k)*sp - m%BEMT_y%Cy(j,k)*cp
+            m%AllOuts( RBNCm(   beta,k) ) = m%BEMT_y%Cm(j,k)
+            m%AllOuts( RBNCx(   beta,k) ) = m%BEMT_y%Cx(j,k)
+            m%AllOuts( RBNCy(   beta,k) ) = m%BEMT_y%Cy(j,k)
 
             ct=cos(m%BEMT_u(indx)%theta(j,k))
             st=sin(m%BEMT_u(indx)%theta(j,k))
-            m%AllOuts( BNCn(   beta,k) ) = m%BEMT_y%Cx(j,k)*ct + m%BEMT_y%Cy(j,k)*st
-            m%AllOuts( BNCt(   beta,k) ) =-m%BEMT_y%Cx(j,k)*st + m%BEMT_y%Cy(j,k)*ct
+            m%AllOuts( RBNCn(   beta,k) ) = m%BEMT_y%Cx(j,k)*ct + m%BEMT_y%Cy(j,k)*st
+            m%AllOuts( RBNCt(   beta,k) ) =-m%BEMT_y%Cx(j,k)*st + m%BEMT_y%Cy(j,k)*ct
 
-            m%AllOuts( BNFl(   beta,k) ) =  m%X(j,k)*cp - m%Y(j,k)*sp
-            m%AllOuts( BNFd(   beta,k) ) =  m%X(j,k)*sp + m%Y(j,k)*cp
-            m%AllOuts( BNMm(   beta,k) ) =  m%M(j,k)
-            m%AllOuts( BNFx(   beta,k) ) =  m%X(j,k)
-            m%AllOuts( BNFy(   beta,k) ) = -m%Y(j,k)
-            m%AllOuts( BNFn(   beta,k) ) =  m%X(j,k)*ct - m%Y(j,k)*st
-            m%AllOuts( BNFt(   beta,k) ) = -m%X(j,k)*st - m%Y(j,k)*ct
+            m%AllOuts( RBNFl(   beta,k) ) =  m%X(j,k)*cp - m%Y(j,k)*sp
+            m%AllOuts( RBNFd(   beta,k) ) =  m%X(j,k)*sp + m%Y(j,k)*cp
+            m%AllOuts( RBNMm(   beta,k) ) =  m%M(j,k)
+            m%AllOuts( RBNFx(   beta,k) ) =  m%X(j,k)
+            m%AllOuts( RBNFy(   beta,k) ) = -m%Y(j,k)
+            m%AllOuts( RBNFn(   beta,k) ) =  m%X(j,k)*ct - m%Y(j,k)*st
+            m%AllOuts( RBNFt(   beta,k) ) = -m%X(j,k)*st - m%Y(j,k)*ct
 
-            m%AllOuts( BNGam(  beta,k) ) = 0.5_ReKi * p%BEMT%chord(j,k) * m%BEMT_y%Vrel(j,k) * m%BEMT_y%Cl(j,k) ! "Gam" [m^2/s]
+            m%AllOuts( RBNGam(  beta,k) ) = 0.5_ReKi * p%BEMT%chord(j,k) * m%BEMT_y%Vrel(j,k) * m%BEMT_y%Cl(j,k) ! "Gam" [m^2/s]
             
          end do ! nodes
       end do ! blades
@@ -515,7 +620,7 @@ CONTAINS
 
       ! Induced velocity in global
       ! FVW already return this, we do a simple copy from Wings to Blades
-      do k=1,min(p%numBlades,3)
+      do k=1,p%numBlades
          iW = p_AD%FVW%Bld2Wings(iRot, k)
          do j=1,u%BladeMotion(k)%NNodes
             m%Vind_i(:,j,k) = m_AD%FVW_y%W(iW)%Vind(1:3,j)
@@ -525,50 +630,50 @@ CONTAINS
       ! TODO TODO TODO ALL THIS SHOULD BE COMPUTED IN THE SAME MEMORY FORMAT AS AERODYN
 
          ! blade outputs
-      do k=1,min(p%numBlades,3)
+      do k=1,p%numBlades
          iW=p_AD%FVW%Bld2Wings(iRot, k)
 
          do beta=1,p%NBlOuts
             j=p%BlOutNd(beta)
 
-            m%AllOuts( BNVrel( beta,k) ) = m_AD%FVW%W(iW)%BN_Vrel(j)
-            m%AllOuts( BNDynP( beta,k) ) = 0.5 * p%airDens * m_AD%FVW%W(iW)%BN_Vrel(j)**2
-            m%AllOuts( BNRe(   beta,k) ) = m_AD%FVW%W(iW)%BN_Re(j)  / 1.0E6
-            m%AllOuts( BNM(    beta,k) ) = m_AD%FVW%W(iW)%BN_Vrel(j) / p%SpdSound
+            m%AllOuts( RBNVRel( beta,k) ) = m_AD%FVW%W(iW)%BN_Vrel(j)
+            m%AllOuts( RBNDynP( beta,k) ) = 0.5 * p%airDens * m_AD%FVW%W(iW)%BN_Vrel(j)**2
+            m%AllOuts( RBNRe(   beta,k) ) = m_AD%FVW%W(iW)%BN_Re(j)  / 1.0E6
+            m%AllOuts( RBNM(    beta,k) ) = m_AD%FVW%W(iW)%BN_Vrel(j) / p%SpdSound
 
-            m%AllOuts( BNVIndx(beta,k) ) = -m_AD%FVW%W(iW)%BN_UrelWind_s(1,j) * m_AD%FVW%W(iW)%BN_AxInd(j)
-            m%AllOuts( BNVIndy(beta,k) ) =  m_AD%FVW%W(iW)%BN_UrelWind_s(2,j) * m_AD%FVW%W(iW)%BN_TanInd(j)
+            m%AllOuts( RBNVIndx(beta,k) ) = -m_AD%FVW%W(iW)%BN_UrelWind_s(1,j) * m_AD%FVW%W(iW)%BN_AxInd(j)
+            m%AllOuts( RBNVIndy(beta,k) ) =  m_AD%FVW%W(iW)%BN_UrelWind_s(2,j) * m_AD%FVW%W(iW)%BN_TanInd(j)
 
-            m%AllOuts( BNAxInd(beta,k) ) = m_AD%FVW%W(iW)%BN_AxInd(j)
-            m%AllOuts( BNTnInd(beta,k) ) = m_AD%FVW%W(iW)%BN_TanInd(j)
+            m%AllOuts( RBNAxInd(beta,k) ) = m_AD%FVW%W(iW)%BN_AxInd(j)
+            m%AllOuts( RBNTnInd(beta,k) ) = m_AD%FVW%W(iW)%BN_TanInd(j)
 
-            m%AllOuts( BNAlpha(beta,k) ) = m_AD%FVW%W(iW)%BN_alpha(j)*R2D
-            m%AllOuts( BNTheta(beta,k) ) = m_AD%FVW%W(iW)%PitchAndTwist(j)*R2D
-            m%AllOuts( BNPhi(  beta,k) ) = m_AD%FVW%W(iW)%BN_phi(j)*R2D
+            m%AllOuts( RBNAlpha(beta,k) ) = m_AD%FVW%W(iW)%BN_alpha(j)*R2D
+            m%AllOuts( RBNTheta(beta,k) ) = m_AD%FVW%W(iW)%PitchAndTwist(j)*R2D
+            m%AllOuts( RBNPhi(  beta,k) ) = m_AD%FVW%W(iW)%BN_phi(j)*R2D
 
-            m%AllOuts( BNCpmin(beta,k) ) = m_AD%FVW%W(iW)%BN_Cpmin(j)
-            m%AllOuts( BNCl(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cl(j)
-            m%AllOuts( BNCd(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cd(j)
-            m%AllOuts( BNCm(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cm(j)
-            m%AllOuts( BNCx(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cx(j)
-            m%AllOuts( BNCy(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cy(j)
+            m%AllOuts( RBNCpmin(beta,k) ) = m_AD%FVW%W(iW)%BN_Cpmin(j)
+            m%AllOuts( RBNCl(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cl(j)
+            m%AllOuts( RBNCd(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cd(j)
+            m%AllOuts( RBNCm(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cm(j)
+            m%AllOuts( RBNCx(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cx(j)
+            m%AllOuts( RBNCy(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cy(j)
 
             ct=cos(m_AD%FVW%W(iW)%PitchAndTwist(j))    ! cos(theta)
             st=sin(m_AD%FVW%W(iW)%PitchAndTwist(j))    ! sin(theta)
-            m%AllOuts( BNCn(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cx(j)*ct + m_AD%FVW%W(iW)%BN_Cy(j)*st
-            m%AllOuts( BNCt(   beta,k) ) =-m_AD%FVW%W(iW)%BN_Cx(j)*st + m_AD%FVW%W(iW)%BN_Cy(j)*ct
+            m%AllOuts( RBNCn(   beta,k) ) = m_AD%FVW%W(iW)%BN_Cx(j)*ct + m_AD%FVW%W(iW)%BN_Cy(j)*st
+            m%AllOuts( RBNCt(   beta,k) ) =-m_AD%FVW%W(iW)%BN_Cx(j)*st + m_AD%FVW%W(iW)%BN_Cy(j)*ct
 
             cp=cos(m_AD%FVW%W(iW)%BN_phi(j))
             sp=sin(m_AD%FVW%W(iW)%BN_phi(j))
-            m%AllOuts( BNFl(   beta,k) ) =  m%X(j,k)*cp - m%Y(j,k)*sp
-            m%AllOuts( BNFd(   beta,k) ) =  m%X(j,k)*sp + m%Y(j,k)*cp
-            m%AllOuts( BNMm(   beta,k) ) =  m%M(j,k)
-            m%AllOuts( BNFx(   beta,k) ) =  m%X(j,k)
-            m%AllOuts( BNFy(   beta,k) ) = -m%Y(j,k)
-            m%AllOuts( BNFn(   beta,k) ) =  m%X(j,k)*ct - m%Y(j,k)*st
-            m%AllOuts( BNFt(   beta,k) ) = -m%X(j,k)*st - m%Y(j,k)*ct
+            m%AllOuts( RBNFl(   beta,k) ) =  m%X(j,k)*cp - m%Y(j,k)*sp
+            m%AllOuts( RBNFd(   beta,k) ) =  m%X(j,k)*sp + m%Y(j,k)*cp
+            m%AllOuts( RBNMm(   beta,k) ) =  m%M(j,k)
+            m%AllOuts( RBNFx(   beta,k) ) =  m%X(j,k)
+            m%AllOuts( RBNFy(   beta,k) ) = -m%Y(j,k)
+            m%AllOuts( RBNFn(   beta,k) ) =  m%X(j,k)*ct - m%Y(j,k)*st
+            m%AllOuts( RBNFt(   beta,k) ) = -m%X(j,k)*st - m%Y(j,k)*ct
 
-            m%AllOuts( BNGam(  beta,k) ) = 0.5_ReKi * p_AD%FVW%W(iW)%chord_LL(j) * m_AD%FVW%W(iW)%BN_Vrel(j) * m_AD%FVW%W(iW)%BN_Cl(j) ! "Gam" [m^2/s]
+            m%AllOuts( RBNGam(  beta,k) ) = 0.5_ReKi * p_AD%FVW%W(iW)%chord_LL(j) * m_AD%FVW%W(iW)%BN_Vrel(j) * m_AD%FVW%W(iW)%BN_Cl(j) ! "Gam" [m^2/s]
          end do ! nodes
       end do ! blades
 
@@ -2109,6 +2214,809 @@ END SUBROUTINE AD_PrintSum
 !      using the parameters listed in the "OutListParameters.xlsx" Excel file. Any changes to these 
 !      lines should be modified in the Matlab script and/or Excel worksheet as necessary. 
 !----------------------------------------------------------------------------------------------------------------------------------
+SUBROUTINE AD_InitChannelDescriptors( ErrStat, ErrMsg )
+!..................................................................................................................................
+   ! F3-C B-3: build the inert AD channel-family descriptor registry and verify the
+   ! legacy 1..3 / extended 4..AD_MaxBladesCfg two-zone slot bounds (D1/R2). SetOutParam
+   ! name resolution and the active output path are unchanged in this skeleton increment.
+   INTEGER(IntKi),       INTENT(OUT) :: ErrStat
+   CHARACTER(*),         INTENT(OUT) :: ErrMsg
+   TYPE :: FamRow
+      CHARACTER(ChanLen) :: Stem
+      INTEGER(IntKi)     :: Kind
+      INTEGER(IntKi)     :: Base
+      INTEGER(IntKi)     :: BStride
+      INTEGER(IntKi)     :: NStride
+      INTEGER(IntKi)     :: NCount
+      CHARACTER(ChanLen) :: Units = ' '
+   END TYPE FamRow
+   TYPE(FamRow), PARAMETER :: Rows(76) = [ &
+      FamRow('AEROFX', CH_KIND_B, 169, 7, 0, 0), &
+      FamRow('AEROFXI', CH_KIND_B, 197, 6, 0, 0), &
+      FamRow('AEROFY', CH_KIND_B, 170, 7, 0, 0), &
+      FamRow('AEROFYI', CH_KIND_B, 198, 6, 0, 0), &
+      FamRow('AEROFZ', CH_KIND_B, 171, 7, 0, 0), &
+      FamRow('AEROFZI', CH_KIND_B, 199, 6, 0, 0), &
+      FamRow('AEROMX', CH_KIND_B, 172, 7, 0, 0), &
+      FamRow('AEROMXI', CH_KIND_B, 200, 6, 0, 0), &
+      FamRow('AEROMY', CH_KIND_B, 173, 7, 0, 0), &
+      FamRow('AEROMYI', CH_KIND_B, 201, 6, 0, 0), &
+      FamRow('AEROMZ', CH_KIND_B, 174, 7, 0, 0), &
+      FamRow('AEROMZI', CH_KIND_B, 202, 6, 0, 0), &
+      FamRow('AEROPWR', CH_KIND_B, 175, 7, 0, 0), &
+      FamRow('AZIMUTH', CH_KIND_B, 163, 1, 0, 0), &
+      FamRow('FLDFX', CH_KIND_B, 169, 7, 0, 0), &
+      FamRow('FLDFXI', CH_KIND_B, 197, 6, 0, 0), &
+      FamRow('FLDFY', CH_KIND_B, 170, 7, 0, 0), &
+      FamRow('FLDFYI', CH_KIND_B, 198, 6, 0, 0), &
+      FamRow('FLDFZ', CH_KIND_B, 171, 7, 0, 0), &
+      FamRow('FLDFZI', CH_KIND_B, 199, 6, 0, 0), &
+      FamRow('FLDMX', CH_KIND_B, 172, 7, 0, 0), &
+      FamRow('FLDMXI', CH_KIND_B, 200, 6, 0, 0), &
+      FamRow('FLDMY', CH_KIND_B, 173, 7, 0, 0), &
+      FamRow('FLDMYI', CH_KIND_B, 201, 6, 0, 0), &
+      FamRow('FLDMZ', CH_KIND_B, 174, 7, 0, 0), &
+      FamRow('FLDMZI', CH_KIND_B, 202, 6, 0, 0), &
+      FamRow('FLDPWR', CH_KIND_B, 175, 7, 0, 0), &
+      FamRow('PITCH', CH_KIND_B, 166, 1, 0, 0), &
+      FamRow('ALPHA', CH_KIND_N, 680, 9, 1, 9), &
+      FamRow('AXIND', CH_KIND_N, 626, 9, 1, 9), &
+      FamRow('CD', CH_KIND_N, 815, 9, 1, 9), &
+      FamRow('CL', CH_KIND_N, 788, 9, 1, 9), &
+      FamRow('CLRNC', CH_KIND_N, 1166, 9, 1, 9), &
+      FamRow('CM', CH_KIND_N, 842, 9, 1, 9), &
+      FamRow('CN', CH_KIND_N, 923, 9, 1, 9), &
+      FamRow('CPMIN', CH_KIND_N, 1193, 9, 1, 9), &
+      FamRow('CT', CH_KIND_N, 950, 9, 1, 9), &
+      FamRow('CURVE', CH_KIND_N, 761, 9, 1, 9), &
+      FamRow('CX', CH_KIND_N, 869, 9, 1, 9), &
+      FamRow('CY', CH_KIND_N, 896, 9, 1, 9), &
+      FamRow('DYNP', CH_KIND_N, 491, 9, 1, 9), &
+      FamRow('FBN', CH_KIND_N, 1301, 9, 1, 9), &
+      FamRow('FBS', CH_KIND_N, 1355, 9, 1, 9), &
+      FamRow('FBT', CH_KIND_N, 1328, 9, 1, 9), &
+      FamRow('FD', CH_KIND_N, 1004, 9, 1, 9), &
+      FamRow('FL', CH_KIND_N, 977, 9, 1, 9), &
+      FamRow('FN', CH_KIND_N, 1112, 9, 1, 9), &
+      FamRow('FT', CH_KIND_N, 1139, 9, 1, 9), &
+      FamRow('FX', CH_KIND_N, 1058, 9, 1, 9), &
+      FamRow('FY', CH_KIND_N, 1085, 9, 1, 9), &
+      FamRow('GAM', CH_KIND_N, 1274, 9, 1, 9), &
+      FamRow('M', CH_KIND_N, 545, 9, 1, 9), &
+      FamRow('MBN', CH_KIND_N, 1382, 9, 1, 9), &
+      FamRow('MBS', CH_KIND_N, 1436, 9, 1, 9), &
+      FamRow('MBT', CH_KIND_N, 1409, 9, 1, 9), &
+      FamRow('MM', CH_KIND_N, 1031, 9, 1, 9), &
+      FamRow('PHI', CH_KIND_N, 734, 9, 1, 9), &
+      FamRow('RE', CH_KIND_N, 518, 9, 1, 9), &
+      FamRow('SGCAV', CH_KIND_N, 1247, 9, 1, 9), &
+      FamRow('SIGCR', CH_KIND_N, 1220, 9, 1, 9), &
+      FamRow('STVX', CH_KIND_N, 383, 27, 1, 9), &
+      FamRow('STVY', CH_KIND_N, 392, 27, 1, 9), &
+      FamRow('STVZ', CH_KIND_N, 401, 27, 1, 9), &
+      FamRow('THETA', CH_KIND_N, 707, 9, 1, 9), &
+      FamRow('TNIND', CH_KIND_N, 653, 9, 1, 9), &
+      FamRow('VDISX', CH_KIND_N, 302, 27, 1, 9), &
+      FamRow('VDISY', CH_KIND_N, 311, 27, 1, 9), &
+      FamRow('VDISZ', CH_KIND_N, 320, 27, 1, 9), &
+      FamRow('VINDX', CH_KIND_N, 572, 9, 1, 9), &
+      FamRow('VINDY', CH_KIND_N, 599, 9, 1, 9), &
+      FamRow('VREL', CH_KIND_N, 464, 9, 1, 9), &
+      FamRow('VUNDX', CH_KIND_N, 221, 27, 1, 9), &
+      FamRow('VUNDY', CH_KIND_N, 230, 27, 1, 9), &
+      FamRow('VUNDZ', CH_KIND_N, 239, 27, 1, 9), &
+! E6: rotor-level hover scalars. S family: one global slot, no blade/node stride; units carried here.
+      FamRow('RTAEROFM', CH_KIND_S, RtAeroFM, 0, 0, 0, '(-)'), &
+      FamRow('RTAEROVI', CH_KIND_S, RtAeroVi, 0, 0, 0, '(m/s)') &
+   ]
+
+   INTEGER(IntKi) :: i, LastSlot, extOff, ErrStat2, K, node, slot
+   LOGICAL        :: Seen(0:MaxOutPts)
+   CHARACTER(ErrMsgLen) :: ErrMsg2
+
+   ErrStat = ErrID_None
+   ErrMsg  = ""
+
+   IF ( ALLOCATED(ChanFam) ) DEALLOCATE(ChanFam)
+   ALLOCATE( ChanFam( SIZE(Rows) ), STAT=ErrStat2 )
+   IF ( ErrStat2 /= 0 ) THEN
+      ErrStat = ErrID_Fatal
+      ErrMsg  = 'AD_InitChannelDescriptors: could not allocate ChanFam registry'
+      RETURN
+   END IF
+
+   DO i = 1, SIZE(Rows)
+      ChanFam(i)%Stem        = Rows(i)%Stem
+      ChanFam(i)%Kind        = Rows(i)%Kind
+      ChanFam(i)%SlotBase    = Rows(i)%Base
+      ChanFam(i)%BladeStride = Rows(i)%BStride
+      ChanFam(i)%NodeStride   = Rows(i)%NStride
+      ChanFam(i)%NodeCount   = Rows(i)%NCount
+      ChanFam(i)%Units       = Rows(i)%Units
+      ChanFam(i)%IsValid     = .TRUE.
+
+      IF ( ChanFam(i)%Kind == CH_KIND_S ) THEN
+         ! S family: a single global rotor scalar; its slot may sit outside the legacy
+         ! 1..LegacyMaxSlot blade zone, so only the hard envelope bounds are checked.
+         LastSlot = ChanFam(i)%SlotBase
+         IF ( LastSlot < 1 .OR. LastSlot > MaxOutPts ) THEN
+            ErrStat = ErrID_Fatal
+            WRITE(ErrMsg, '(A,I0,A,A)') 'AD_InitChannelDescriptors: S family slot out of envelope: ', i, ' ', TRIM(ChanFam(i)%Stem)
+            RETURN
+         END IF
+         CYCLE
+      END IF
+
+      IF ( ChanFam(i)%Kind == CH_KIND_N ) THEN
+         LastSlot = ChanFam(i)%SlotBase + 2*ChanFam(i)%BladeStride + (ChanFam(i)%NodeCount-1)*ChanFam(i)%NodeStride
+      ELSE
+         LastSlot = ChanFam(i)%SlotBase + 2*ChanFam(i)%BladeStride
+      END IF
+      IF ( LastSlot < 1 .OR. LastSlot > LegacyMaxSlot ) THEN
+         ErrStat = ErrID_Fatal
+         WRITE(ErrMsg, '(A,I0,A,A)') 'AD_InitChannelDescriptors: family ', i, ' legacy slot out of legacy zone: ', TRIM(ChanFam(i)%Stem)
+         RETURN
+      END IF
+      IF ( ChanFam(i)%Kind == CH_KIND_N ) THEN
+         extOff = 28 + (i-28-1)*ChanFam(i)%NodeCount
+         LastSlot = ExtBase + (AD_MaxBladesCfg-4)*FootPerBlade + extOff + (ChanFam(i)%NodeCount-1)
+      ELSE
+         extOff = i-1
+         LastSlot = ExtBase + (AD_MaxBladesCfg-4)*FootPerBlade + extOff
+      END IF
+      IF ( LastSlot < ExtBase .OR. LastSlot > MaxOutPts ) THEN
+         ErrStat = ErrID_Fatal
+         WRITE(ErrMsg, '(A,I0,A,A)') 'AD_InitChannelDescriptors: family ', i, ' extended slot out of zone: ', TRIM(ChanFam(i)%Stem)
+         RETURN
+      END IF
+   END DO
+   ! ---- R2 cross-family overlap self-check: enumerate every arithmetic slot of each
+   !      registry family (legacy 1..3 + extended 4..AD_MaxBladesCfg) and require the
+   !      envelope disjoint. FLD* families are intentional aliases sharing the Aero
+   !      family slot (same base/stride), so they are skipped in the occupancy scan.
+   Seen = .FALSE.
+   DO i = 1, SIZE(Rows)
+      IF ( ChanFam(i)%Stem(1:3) == 'FLD' ) CYCLE
+      IF ( ChanFam(i)%Kind == CH_KIND_S ) THEN
+         slot = ChanFam(i)%SlotBase
+         CALL AD_CheckSlot(slot, Seen, i, ErrStat, ErrMsg)
+         IF ( ErrStat /= ErrID_None ) RETURN
+         Seen(slot) = .TRUE.
+      ELSE IF ( ChanFam(i)%Kind == CH_KIND_N ) THEN
+         DO K = 1, 3
+            DO node = 1, ChanFam(i)%NodeCount
+               slot = ChanFam(i)%SlotBase + (K-1)*ChanFam(i)%BladeStride + (node-1)*ChanFam(i)%NodeStride
+               CALL AD_CheckSlot(slot, Seen, i, ErrStat, ErrMsg)
+               IF ( ErrStat /= ErrID_None ) RETURN
+               Seen(slot) = .TRUE.
+            END DO
+         END DO
+         DO K = 4, AD_MaxBladesCfg
+            DO node = 1, ChanFam(i)%NodeCount
+               slot = ExtBase + (K-4)*FootPerBlade + 28 + (i-29)*ChanFam(i)%NodeCount + (node-1)
+               CALL AD_CheckSlot(slot, Seen, i, ErrStat, ErrMsg)
+               IF ( ErrStat /= ErrID_None ) RETURN
+               Seen(slot) = .TRUE.
+            END DO
+         END DO
+      ELSE
+         DO K = 1, 3
+            slot = ChanFam(i)%SlotBase + (K-1)*ChanFam(i)%BladeStride
+            CALL AD_CheckSlot(slot, Seen, i, ErrStat, ErrMsg)
+            IF ( ErrStat /= ErrID_None ) RETURN
+            Seen(slot) = .TRUE.
+         END DO
+         DO K = 4, AD_MaxBladesCfg
+            slot = ExtBase + (K-4)*FootPerBlade + (i-1)
+            CALL AD_CheckSlot(slot, Seen, i, ErrStat, ErrMsg)
+            IF ( ErrStat /= ErrID_None ) RETURN
+            Seen(slot) = .TRUE.
+         END DO
+      END IF
+   END DO
+   ! Arithmetic <-> legacy 1..3 slot equivalence is locked offline by audit/parse_ad_channels.py
+   ! and audit/ad_family_table.csv (74/74 uniform); runtime guard here is the envelope bounds check,
+   ! with the 3-blade zero-degradation regression as the behavioral guard.
+
+   CALL AD_BuildFamArrays()
+
+END SUBROUTINE AD_InitChannelDescriptors
+
+SUBROUTINE AD_BuildFamArrays( )
+   INTEGER(IntKi) :: K, node
+   ! B-3c: two-zone runtime slot arrays. Legacy 1..3 copied from the static PARAM
+   ! arrays (zero-degradation guard); blades 4..AD_MaxBladesCfg filled arithmetically
+   ! in the extended flat zone. Families with a static blade-4 slot are not here.
+   IF ( ALLOCATED(RBAzimuth) ) DEALLOCATE(RBAzimuth)
+   ALLOCATE( RBAzimuth(AD_MaxBladesCfg) )
+   DO K = 1, 3
+      RBAzimuth(K) = BAzimuth(K)
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      RBAzimuth(K) = ExtBase + (K-4)*FootPerBlade + (14-1)
+   END DO
+   IF ( ALLOCATED(RBPitch) ) DEALLOCATE(RBPitch)
+   ALLOCATE( RBPitch(AD_MaxBladesCfg) )
+   DO K = 1, 3
+      RBPitch(K) = BPitch(K)
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      RBPitch(K) = ExtBase + (K-4)*FootPerBlade + (28-1)
+   END DO
+   IF ( ALLOCATED(RBNAlpha) ) DEALLOCATE(RBNAlpha)
+   ALLOCATE( RBNAlpha(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNAlpha(node,K) = BNAlpha(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNAlpha(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (29-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNAxInd) ) DEALLOCATE(RBNAxInd)
+   ALLOCATE( RBNAxInd(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNAxInd(node,K) = BNAxInd(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNAxInd(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (30-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNCd) ) DEALLOCATE(RBNCd)
+   ALLOCATE( RBNCd(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNCd(node,K) = BNCd(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNCd(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (31-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNCl) ) DEALLOCATE(RBNCl)
+   ALLOCATE( RBNCl(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNCl(node,K) = BNCl(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNCl(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (32-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNClrnc) ) DEALLOCATE(RBNClrnc)
+   ALLOCATE( RBNClrnc(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNClrnc(node,K) = BNClrnc(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNClrnc(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (33-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNCm) ) DEALLOCATE(RBNCm)
+   ALLOCATE( RBNCm(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNCm(node,K) = BNCm(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNCm(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (34-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNCn) ) DEALLOCATE(RBNCn)
+   ALLOCATE( RBNCn(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNCn(node,K) = BNCn(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNCn(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (35-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNCpmin) ) DEALLOCATE(RBNCpmin)
+   ALLOCATE( RBNCpmin(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNCpmin(node,K) = BNCpmin(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNCpmin(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (36-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNCt) ) DEALLOCATE(RBNCt)
+   ALLOCATE( RBNCt(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNCt(node,K) = BNCt(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNCt(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (37-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNCurve) ) DEALLOCATE(RBNCurve)
+   ALLOCATE( RBNCurve(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNCurve(node,K) = BNCurve(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNCurve(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (38-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNCx) ) DEALLOCATE(RBNCx)
+   ALLOCATE( RBNCx(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNCx(node,K) = BNCx(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNCx(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (39-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNCy) ) DEALLOCATE(RBNCy)
+   ALLOCATE( RBNCy(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNCy(node,K) = BNCy(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNCy(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (40-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNDynP) ) DEALLOCATE(RBNDynP)
+   ALLOCATE( RBNDynP(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNDynP(node,K) = BNDynP(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNDynP(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (41-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNFbn) ) DEALLOCATE(RBNFbn)
+   ALLOCATE( RBNFbn(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNFbn(node,K) = BNFbn(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNFbn(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (42-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNFbs) ) DEALLOCATE(RBNFbs)
+   ALLOCATE( RBNFbs(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNFbs(node,K) = BNFbs(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNFbs(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (43-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNFbt) ) DEALLOCATE(RBNFbt)
+   ALLOCATE( RBNFbt(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNFbt(node,K) = BNFbt(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNFbt(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (44-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNFd) ) DEALLOCATE(RBNFd)
+   ALLOCATE( RBNFd(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNFd(node,K) = BNFd(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNFd(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (45-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNFl) ) DEALLOCATE(RBNFl)
+   ALLOCATE( RBNFl(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNFl(node,K) = BNFl(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNFl(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (46-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNFn) ) DEALLOCATE(RBNFn)
+   ALLOCATE( RBNFn(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNFn(node,K) = BNFn(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNFn(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (47-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNFt) ) DEALLOCATE(RBNFt)
+   ALLOCATE( RBNFt(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNFt(node,K) = BNFt(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNFt(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (48-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNFx) ) DEALLOCATE(RBNFx)
+   ALLOCATE( RBNFx(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNFx(node,K) = BNFx(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNFx(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (49-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNFy) ) DEALLOCATE(RBNFy)
+   ALLOCATE( RBNFy(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNFy(node,K) = BNFy(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNFy(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (50-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNGam) ) DEALLOCATE(RBNGam)
+   ALLOCATE( RBNGam(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNGam(node,K) = BNGam(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNGam(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (51-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNM) ) DEALLOCATE(RBNM)
+   ALLOCATE( RBNM(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNM(node,K) = BNM(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNM(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (52-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNMbn) ) DEALLOCATE(RBNMbn)
+   ALLOCATE( RBNMbn(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNMbn(node,K) = BNMbn(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNMbn(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (53-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNMbs) ) DEALLOCATE(RBNMbs)
+   ALLOCATE( RBNMbs(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNMbs(node,K) = BNMbs(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNMbs(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (54-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNMbt) ) DEALLOCATE(RBNMbt)
+   ALLOCATE( RBNMbt(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNMbt(node,K) = BNMbt(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNMbt(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (55-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNMm) ) DEALLOCATE(RBNMm)
+   ALLOCATE( RBNMm(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNMm(node,K) = BNMm(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNMm(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (56-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNPhi) ) DEALLOCATE(RBNPhi)
+   ALLOCATE( RBNPhi(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNPhi(node,K) = BNPhi(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNPhi(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (57-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNRe) ) DEALLOCATE(RBNRe)
+   ALLOCATE( RBNRe(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNRe(node,K) = BNRe(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNRe(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (58-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNSgCav) ) DEALLOCATE(RBNSgCav)
+   ALLOCATE( RBNSgCav(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNSgCav(node,K) = BNSgCav(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNSgCav(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (59-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNSigCr) ) DEALLOCATE(RBNSigCr)
+   ALLOCATE( RBNSigCr(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNSigCr(node,K) = BNSigCr(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNSigCr(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (60-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNSTVx) ) DEALLOCATE(RBNSTVx)
+   ALLOCATE( RBNSTVx(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNSTVx(node,K) = BNSTVx(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNSTVx(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (61-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNSTVy) ) DEALLOCATE(RBNSTVy)
+   ALLOCATE( RBNSTVy(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNSTVy(node,K) = BNSTVy(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNSTVy(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (62-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNSTVz) ) DEALLOCATE(RBNSTVz)
+   ALLOCATE( RBNSTVz(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNSTVz(node,K) = BNSTVz(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNSTVz(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (63-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNTheta) ) DEALLOCATE(RBNTheta)
+   ALLOCATE( RBNTheta(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNTheta(node,K) = BNTheta(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNTheta(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (64-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNTnInd) ) DEALLOCATE(RBNTnInd)
+   ALLOCATE( RBNTnInd(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNTnInd(node,K) = BNTnInd(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNTnInd(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (65-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNVDisx) ) DEALLOCATE(RBNVDisx)
+   ALLOCATE( RBNVDisx(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNVDisx(node,K) = BNVDisx(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNVDisx(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (66-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNVDisy) ) DEALLOCATE(RBNVDisy)
+   ALLOCATE( RBNVDisy(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNVDisy(node,K) = BNVDisy(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNVDisy(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (67-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNVDisz) ) DEALLOCATE(RBNVDisz)
+   ALLOCATE( RBNVDisz(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNVDisz(node,K) = BNVDisz(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNVDisz(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (68-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNVIndx) ) DEALLOCATE(RBNVIndx)
+   ALLOCATE( RBNVIndx(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNVIndx(node,K) = BNVIndx(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNVIndx(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (69-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNVIndy) ) DEALLOCATE(RBNVIndy)
+   ALLOCATE( RBNVIndy(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNVIndy(node,K) = BNVIndy(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNVIndy(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (70-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNVRel) ) DEALLOCATE(RBNVRel)
+   ALLOCATE( RBNVRel(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNVRel(node,K) = BNVRel(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNVRel(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (71-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNVUndx) ) DEALLOCATE(RBNVUndx)
+   ALLOCATE( RBNVUndx(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNVUndx(node,K) = BNVUndx(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNVUndx(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (72-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNVUndy) ) DEALLOCATE(RBNVUndy)
+   ALLOCATE( RBNVUndy(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNVUndy(node,K) = BNVUndy(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNVUndy(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (73-29)*9 + (node-1)
+      END DO
+   END DO
+   IF ( ALLOCATED(RBNVUndz) ) DEALLOCATE(RBNVUndz)
+   ALLOCATE( RBNVUndz(9,AD_MaxBladesCfg) )
+   DO K = 1, 3
+      DO node = 1, 9
+         RBNVUndz(node,K) = BNVUndz(node,K)
+      END DO
+   END DO
+   DO K = 4, AD_MaxBladesCfg
+      DO node = 1, 9
+         RBNVUndz(node,K) = ExtBase + (K-4)*FootPerBlade + 28 + (74-29)*9 + (node-1)
+      END DO
+   END DO
+END SUBROUTINE AD_BuildFamArrays
+
+!> R2 overlap/bounds guard for one registry-family slot (B-4).
+SUBROUTINE AD_CheckSlot( slot, Seen, fi, ErrStat, ErrMsg )
+   INTEGER(IntKi), INTENT(IN)    :: slot, fi
+   LOGICAL,        INTENT(INOUT) :: Seen(0:)
+   INTEGER(IntKi), INTENT(OUT)   :: ErrStat
+   CHARACTER(*),   INTENT(OUT)   :: ErrMsg
+   ErrStat = ErrID_None
+   ErrMsg  = ""
+   IF ( slot < 1 .OR. slot > MaxOutPts ) THEN
+      ErrStat = ErrID_Fatal
+      WRITE(ErrMsg,'(A,I0,A,I0)') 'AD_InitChannelDescriptors: family ', fi, ' slot out of envelope: ', slot
+      RETURN
+   END IF
+   IF ( Seen(slot) ) THEN
+      ErrStat = ErrID_Fatal
+      WRITE(ErrMsg,'(A,I0,A,I0)') 'AD_InitChannelDescriptors: duplicate slot, family ', fi, ' slot: ', slot
+      RETURN
+   END IF
+END SUBROUTINE AD_CheckSlot
+
 !> This routine checks to see if any requested output channel names (stored in the OutList(:)) are invalid. It returns a 
 !! warning if any of the channels are not available outputs from the module.
 !!  It assigns the settings for OutParam(:) (i.e, the index, name, and units of the output channels, WriteOutput(:)).
@@ -2135,6 +3043,9 @@ SUBROUTINE SetOutParam(OutList, p, p_AD, ErrStat, ErrMsg )
    INTEGER                      :: I                                               ! Generic loop-counting index
    INTEGER                      :: J                                               ! Generic loop-counting index
    INTEGER                      :: INDX                                            ! Index for valid arrays
+   INTEGER                      :: fi, K, nodeI, fbSlot, uIndx, Lst                 ! F3-C B-3 family fallback locals
+   CHARACTER(ChanLen)           :: TmpName, fbUnits, stemUC, rem, uName
+   LOGICAL                      :: fbFound
    LOGICAL                      :: InvalidOutput(0:MaxOutPts)                      ! This array determines if the output channel is valid for this configuration
    CHARACTER(*), PARAMETER      :: RoutineName = "SetOutParam"
    
@@ -2381,6 +3292,94 @@ SUBROUTINE SetOutParam(OutList, p, p_AD, ErrStat, ErrMsg )
 
       Indx = FindValidChannelIndx(OutList(I), ValidParamAry, p%OutParam(I)%SignM)
 
+      ! F3-C B-3 fallback: static table miss -> registered B/N family (covers blades 4..AD_MaxBladesCfg).
+      fbFound = .FALSE.
+      IF ( Indx <= 0 ) THEN
+         TmpName = OutList(I)
+         IF ( INDEX("-_", TmpName(1:1)) > 0 ) THEN
+            TmpName = TmpName(2:)
+         ELSE IF ( INDEX("mM", TmpName(1:1)) > 0 ) THEN
+            TmpName = TmpName(2:)
+         END IF
+         CALL Conv2UC( TmpName )
+         Lst = LEN_TRIM(TmpName)
+
+         ! B family: B{K}{stem}, e.g. B4AEROFX
+         IF ( Lst >= 3 .AND. TmpName(1:1) == "B" ) THEN
+            IF ( IACHAR(TmpName(2:2)) >= IACHAR('0') .AND. IACHAR(TmpName(2:2)) <= IACHAR('9') ) THEN
+               K = IACHAR(TmpName(2:2)) - IACHAR('0')
+               rem = TmpName(3:)
+               DO fi = 1, SIZE(ChanFam)
+                  IF ( ChanFam(fi)%Kind /= CH_KIND_B ) CYCLE
+                  stemUC = ChanFam(fi)%Stem
+                  CALL Conv2UC( stemUC )
+                  IF ( TRIM(rem) /= TRIM(stemUC) ) CYCLE
+                  IF ( K < 1 .OR. K > p%NumBlades ) CYCLE
+                  IF ( K <= 3 ) THEN
+                     fbSlot = ChanFam(fi)%SlotBase + (K-1)*ChanFam(fi)%BladeStride
+                  ELSE
+                     fbSlot = ExtBase + (K-4)*FootPerBlade + (fi-1)
+                  END IF
+                  uName = "B1"//TRIM(stemUC)
+                  uIndx = FindValidChannelIndx( uName, ValidParamAry )
+                  IF ( uIndx > 0 ) THEN
+                     fbUnits = ParamUnitsAry(uIndx)
+                  ELSE
+                     fbUnits = " "
+                  END IF
+                  fbFound = .TRUE.
+                  EXIT
+               END DO
+            END IF
+         END IF
+
+         ! N family: B{K}N{nodeI}{stem}, e.g. B4N1VUNDX
+         IF ( .NOT. fbFound .AND. Lst >= 5 .AND. TmpName(1:1) == "B" .AND. TmpName(3:3) == "N" ) THEN
+            IF ( IACHAR(TmpName(2:2)) >= IACHAR('0') .AND. IACHAR(TmpName(2:2)) <= IACHAR('9') .AND. &
+                 IACHAR(TmpName(4:4)) >= IACHAR('0') .AND. IACHAR(TmpName(4:4)) <= IACHAR('9') ) THEN
+               K = IACHAR(TmpName(2:2)) - IACHAR('0')
+               nodeI = IACHAR(TmpName(4:4)) - IACHAR('0')
+               rem = TmpName(5:)
+               DO fi = 1, SIZE(ChanFam)
+                  IF ( ChanFam(fi)%Kind /= CH_KIND_N ) CYCLE
+                  stemUC = ChanFam(fi)%Stem
+                  CALL Conv2UC( stemUC )
+                  IF ( TRIM(rem) /= TRIM(stemUC) ) CYCLE
+                  IF ( nodeI < 1 .OR. nodeI > ChanFam(fi)%NodeCount ) CYCLE
+                  IF ( K < 1 .OR. K > p%NumBlades ) CYCLE
+                  IF ( K <= 3 ) THEN
+                     fbSlot = ChanFam(fi)%SlotBase + (K-1)*ChanFam(fi)%BladeStride + (nodeI-1)*ChanFam(fi)%NodeStride
+                  ELSE
+                     fbSlot = ExtBase + (K-4)*FootPerBlade + 28 + (fi-29)*ChanFam(fi)%NodeCount + (nodeI-1)
+                  END IF
+                  uName = "B1N1"//TRIM(stemUC)
+                  uIndx = FindValidChannelIndx( uName, ValidParamAry )
+                  IF ( uIndx > 0 ) THEN
+                     fbUnits = ParamUnitsAry(uIndx)
+                  ELSE
+                     fbUnits = " "
+                  END IF
+                  fbFound = .TRUE.
+                  EXIT
+               END DO
+            END IF
+         END IF
+
+         ! S family: exact rotor scalar match, e.g. RTAEROVI / RTAEROFM
+         IF ( .NOT. fbFound ) THEN
+            DO fi = 1, SIZE(ChanFam)
+               IF ( ChanFam(fi)%Kind /= CH_KIND_S ) CYCLE
+               stemUC = ChanFam(fi)%Stem
+               CALL Conv2UC( stemUC )
+               IF ( TRIM(TmpName) /= TRIM(stemUC) ) CYCLE
+               fbSlot = ChanFam(fi)%SlotBase
+               fbUnits = ChanFam(fi)%Units
+               fbFound = .TRUE.
+               EXIT
+            END DO
+         END IF
+      END IF
+
       IF ( Indx > 0 ) THEN ! we found the channel name
          IF ( InvalidOutput( ParamIndxAry(Indx) ) ) THEN  ! but, it isn't valid for these settings
             p%OutParam(I)%Indx  = 0                 ! pick any valid channel (I just picked "Time=0" here because it's universal)
@@ -2389,6 +3388,15 @@ SUBROUTINE SetOutParam(OutList, p, p_AD, ErrStat, ErrMsg )
          ELSE
             p%OutParam(I)%Indx  = ParamIndxAry(Indx)
             p%OutParam(I)%Units = ParamUnitsAry(Indx) ! it's a valid output
+         END IF
+      ELSE IF ( fbFound ) THEN
+         IF ( InvalidOutput( fbSlot ) ) THEN
+            p%OutParam(I)%Indx  = 0
+            p%OutParam(I)%Units = "INVALID"
+            p%OutParam(I)%SignM = 0
+         ELSE
+            p%OutParam(I)%Indx  = fbSlot
+            p%OutParam(I)%Units = fbUnits
          END IF
       ELSE ! this channel isn't valid
          p%OutParam(I)%Indx  = 0                    ! pick any valid channel (I just picked "Time=0" here because it's universal)

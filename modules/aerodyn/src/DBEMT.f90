@@ -371,8 +371,9 @@ subroutine DBEMT_UpdateStates( i, j, t, n, u, uTimes, p, x, OtherState, m, errSt
    
    else ! finite difference formulation:
 
-      do indx=1,2 !Axial and tangential components.  jmj questions if this should be done for tangential induction.
-      
+      ! Axial induction (indx=1): two-stage Dirk-Ghawl-Wright lag (wake convection delay).
+      indx = 1
+
          B =  ( u(2)%element(i,j)%vind_s(indx) - u(1)%element(i,j)%vind_s(indx) ) / p%dt                    ! Eqn. 1.17c  ! bjj: note that interpOrder will affect this numerical derivative
          A =    u(1)%element(i,j)%vind_s(indx) + B*p%k_0ye*OtherState%tau1                                  ! Eqn. 1.17b
       
@@ -383,17 +384,12 @@ subroutine DBEMT_UpdateStates( i, j, t, n, u, uTimes, p, x, OtherState, m, errSt
          C0_2 = x%element(i,j)%vind(indx) - C0/(1-k_tau) - A + B*(OtherState%tau1 + OtherState%tau2)        ! Eqn. 1.24c
          x%element(i,j)%vind(indx) = C0_2*exp(-p%dt/OtherState%tau2) + A + B*(p%dt-OtherState%tau1-OtherState%tau2) &
                                + (C0/(1-k_tau))*exp(-p%dt/OtherState%tau1)                                  ! Eqn. 1.25
-      
-      
-         !C      = (u(2)%element(i,j)%vind_s(indx) - u(1)%element(i,j)%vind_s(indx))/p%dt ! v_ind_s_future could come from BEMT update states, but this seems to violate the framework  !Eqn. 1.27C
-         !A      = u(1)%element(i,j)%vind_s(indx) + C*p%k_0ye*tau1  !
-         !B      = C*(p%k_0ye*C_tau1+1)
-         !K1     = (A + A*C_tau1 - B*tau1) / (1+C_tau1)
-         !C0     = ( x%element(i,j)%vind_1(indx) - K1 )*tau1**(1.0/C_tau1)
-         !C0_2   = ( x%element(i,j)%vind(indx) - K1 - C0 / ((1-k_tau)**(1.0/C_tau1)) + B*k_tau*tau1/((1+C_tau1)*(1+k_tau*C_tau1)) ) * tau1**(1.0/(k_tau*C_tau1))
-         !x%element(i,j)%vind(indx) = K1 + B*(p%dt-k_tau*tau1)/((1+C_tau1)*(1+k_tau*C_tau1)) + C0 / ((1-k_tau)*(tau1+C_tau1*p%dt)**(1.0/C_tau1)) + C0_2 / ((tau1 + C_tau1*p%dt)**(1.0/(k_tau*C_tau1)))
-      end do
-      
+
+      ! Tangential/swirl induction (indx=2): quasi-steady. The DW lag describes axial wake
+      ! convection only; the tangential component bypasses the tau1/tau2 filter and follows
+      ! the quasi-steady induction directly.
+      x%element(i,j)%vind(2) = u(1)%element(i,j)%vind_s(2)
+
    end if
 end subroutine DBEMT_UpdateStates
 

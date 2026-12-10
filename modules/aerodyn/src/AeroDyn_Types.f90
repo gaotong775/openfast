@@ -61,7 +61,23 @@ IMPLICIT NONE
     INTEGER(IntKi), PUBLIC, PARAMETER  :: APM_BEM_NoSweepPitchTwist        = 1      ! Original AeroDyn model where momentum balance is done in the WithoutSweepPitchTwist system [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: APM_BEM_Polar                    = 2      ! Use staggered polar grid for momentum balance in each annulus [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: APM_LiftingLine                  = 3      ! Use the blade lifting line (i.e. the structural) orientation (currently for OLAF with VAWT) [-]
-    INTEGER(IntKi), PUBLIC, PARAMETER  :: AD_MaxBl_Out                     = 3      ! Maximum number of blades for information output (or linearization) [-]
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: AD_MaxBl_Out                     = 3      !< Legacy maximum number of blades enumerated by the static output table (or linearization) [-]
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: AD_MaxBladesCfg                   = 8_IntKi !< A3 envelope capacity for per-blade dynamic-output slot arrays (1..8)
+
+! =========  F3-C B-3: output channel family descriptor (strategy-B registry) =======
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: CH_KIND_S = 1_IntKi   !< global scalar, single slot
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: CH_KIND_B = 2_IntKi   !< per-blade scalar family
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: CH_KIND_N = 3_IntKi   !< station x blade family
+  TYPE, PUBLIC :: ChFamilyType
+    CHARACTER(ChanLen)  :: Stem        = ' '   !< channel name stem (upper-case, no suffix)
+    INTEGER(IntKi)      :: Kind        = 0_IntKi
+    CHARACTER(ChanLen)  :: Units       = ' '
+    INTEGER(IntKi)      :: SlotBase    = 0_IntKi
+    INTEGER(IntKi)      :: BladeStride = 0_IntKi
+    INTEGER(IntKi)      :: NodeStride  = 0_IntKi
+    INTEGER(IntKi)      :: NodeCount   = 0_IntKi
+    LOGICAL             :: IsValid     = .TRUE.
+  END TYPE ChFamilyType
     INTEGER(IntKi), PUBLIC, PARAMETER  :: AD_u_HWindSpeed                  = -1      ! DatLoc number for HWindSpeed extended input [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: AD_u_PLExp                       = -2      ! DatLoc number for PLExp extended input [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: AD_u_PropagationDir              = -3      ! DatLoc number for PropagationDir extended input [-]
@@ -117,6 +133,7 @@ IMPLICIT NONE
     REAL(R8Ki) , DIMENSION(1:3)  :: NacellePosition = 0.0_R8Ki      !< X-Y-Z reference position of nacelle [m]
     REAL(R8Ki) , DIMENSION(1:3,1:3)  :: NacelleOrientation = 0.0_R8Ki      !< DCM reference orientation of nacelle [-]
     INTEGER(IntKi)  :: AeroProjMod = 1      !< Flag to switch between different projection models [-]
+    INTEGER(IntKi)  :: RotDir = 0_IntKi     !< Fixed rotor direction sign s ∈ {-1,+1}; 0 = derive from omega (#70) [-]
     REAL(ReKi)  :: RotSpeed = 0.0_ReKi      !< Rotor speed used when AeroDyn is computing aero maps [rad/s]
   END TYPE RotInitInputType
 ! =======================
@@ -406,6 +423,7 @@ IMPLICIT NONE
     REAL(ReKi)  :: WtrDpth = 0.0_ReKi      !< Water depth [m]
     REAL(ReKi)  :: MSL2SWL = 0.0_ReKi      !< Offset between still-water level and mean sea level [m]
     INTEGER(IntKi)  :: AeroProjMod = 1      !< Flag to switch between different projection models [-]
+    INTEGER(IntKi)  :: RotDir = 0_IntKi     !< Fixed rotor direction sign s ∈ {-1,+1}; 0 = derive from omega (#70) [-]
     INTEGER(IntKi)  :: BEM_Mod = -1      !< Flag to switch between different BEM Model [-]
     INTEGER(IntKi)  :: NumOuts = 0_IntKi      !< Number of parameters in the output list (number of outputs requested) [-]
     CHARACTER(1024)  :: RootName      !< RootName for writing output files [-]
@@ -942,6 +960,7 @@ subroutine AD_CopyRotInitInputType(SrcRotInitInputTypeData, DstRotInitInputTypeD
    DstRotInitInputTypeData%NacellePosition = SrcRotInitInputTypeData%NacellePosition
    DstRotInitInputTypeData%NacelleOrientation = SrcRotInitInputTypeData%NacelleOrientation
    DstRotInitInputTypeData%AeroProjMod = SrcRotInitInputTypeData%AeroProjMod
+   DstRotInitInputTypeData%RotDir = SrcRotInitInputTypeData%RotDir
    DstRotInitInputTypeData%RotSpeed = SrcRotInitInputTypeData%RotSpeed
 end subroutine
 

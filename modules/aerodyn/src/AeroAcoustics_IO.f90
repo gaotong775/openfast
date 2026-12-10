@@ -5,6 +5,7 @@ MODULE AeroAcoustics_IO
 
    use NWTC_Library
    use AeroAcoustics_Types
+   use AeroDyn_Types, only: AD_MaxBladesCfg
 
    implicit none
 
@@ -16,7 +17,9 @@ MODULE AeroAcoustics_IO
 
    integer(intKi), parameter  :: nNoiseMechanism = 7  ! number of noise mechanisms
 
-   INTEGER(IntKi), PARAMETER        :: MaxBl    =  3                                   ! Maximum number of blades allowed in simulation
+   ! B3/#82: upper blade-count ceiling follows the AD envelope capacity AD_MaxBladesCfg
+   ! (legacy floor was 3). AA per-blade arrays are already runtime-allocated by NumBlades.
+   INTEGER(IntKi), PARAMETER        :: MaxBl    =  AD_MaxBladesCfg                     ! Maximum number of blades allowed in simulation
 
    ! model identifiers
    integer(intKi), parameter        :: ModelUnknown  = -1

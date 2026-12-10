@@ -323,6 +323,7 @@ subroutine AD_Init( InitInp, u, p, x, xd, z, OtherState, y, m, Interval, InitOut
       NumBlades(iR)          = InitInp%rotors(iR)%NumBlades
       p%rotors(iR)%NumBlades = InitInp%rotors(iR)%NumBlades
       AeroProjMod(iR)        = InitInp%rotors(iR)%AeroProjMod ! NOTE: we allow this to be overwritten
+      p%rotors(iR)%RotDir    = InitInp%rotors(iR)%RotDir
       if (nRotors > 1) then
          p%rotors(iR)%RootName  = TRIM(InitInp%RootName)//'.AD.R'//trim(num2lstr(iR))
       else
@@ -1567,6 +1568,10 @@ subroutine SetParameters( InitInp, InputFileData, RotData, p, p_AD, ErrStat, Err
       p%NTwOuts = 0
    end if
    
+   call AD_InitChannelDescriptors( ErrStat2, ErrMsg2 ) ! F3-C B-3: build family registry + two-zone bounds self-check
+      call setErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
+      if (ErrStat >= AbortErrLev) return
+
    call SetOutParam(InputFileData%OutList, p, p_AD, ErrStat2, ErrMsg2 ) ! requires: p%NumOuts, p%numBlades, p%NumBlNds, p%NumTwrNds; sets: p%OutParam.
       call setErrStat(ErrStat2,ErrMsg2,ErrStat,ErrMsg,RoutineName)
       if (ErrStat >= AbortErrLev) return  
@@ -3430,6 +3435,7 @@ subroutine SetInputsForBEMT(p, p_AD, u, RotInflow, m, indx, errStat, errMsg)
      
    ! "Angular velocity of rotor" rad/s
    m%BEMT_u(indx)%omega   = dot_product( u%HubMotion%RotationVel(:,1), x_hat_disk )
+   m%BEMT_u(indx)%rotDir  = p%RotDir  ! #70 fixed direction sign; 0 => derive from omega
    
    ! "Angle between the vector normal to the rotor plane and the wind vector (e.g., the yaw angle in the case of no tilt)" rad 
    denom = TwoNorm( m%V_diskAvg )
@@ -3641,7 +3647,7 @@ subroutine SetInputsForBEMT(p, p_AD, u, RotInflow, m, indx, errStat, errMsg)
       m%BEMT_u(indx)%TSR = 0.0_ReKi
    else
       rmax = 0.0_ReKi
-      do k=1,min(p%NumBlades,MaxBl)
+      do k=1,p%NumBlades
          do j=1,p%NumBlNds
             rmax = max(rmax, m%BEMT_u(indx)%rLocal(j,k) )
          end do !j=nodes
@@ -3754,8 +3760,8 @@ subroutine StorePitchAndAzimuth(p, u, m, ErrStat,ErrMsg)
       call LAPACK_gemm( 'n', 't', 1.0_R8Ki, u%BladeRootMotion(k)%Orientation(:,:,1), u%HubMotion%Orientation(:,:,1), 0.0_R8Ki, orientation, errStat2, errMsg2)
          call SetErrStat( ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
       theta = EulerExtract( orientation ) !hub_theta_root(k)
-      if (k<=size(BPitch)) then
-         m%AllOuts( BPitch(  k) ) = -theta(3)*R2D ! save this value of pitch for potential output
+      if (k<=AD_MaxBladesCfg) then
+         m%AllOuts( RBPitch(  k) ) = -theta(3)*R2D ! save this value of pitch for potential output
       endif
       if (k<=size(m%hub_theta_x_root)) then
           m%hub_theta_x_root(k) = theta(1)   ! save this value for FAST.Farm (Azimuth wrt hub motion)
@@ -6035,7 +6041,7 @@ subroutine AD_InitVars(iR, u, p, x, z, OtherState, y, m, InitOut, InputFileData,
    character(4)            :: RotorLabel
    character(64)           :: NodeLabel
    character(1), parameter :: UVW(3) = ['U','V','W']
-   real(R8Ki)              :: Perturb, PerturbTower, PerturbBlade(MaxBl)
+   real(R8Ki)              :: Perturb, PerturbTower, PerturbBlade(p%NumBlades)
    integer(IntKi)          :: i, j, n, state, Flags
    logical                 :: LinearizeLoc
 
