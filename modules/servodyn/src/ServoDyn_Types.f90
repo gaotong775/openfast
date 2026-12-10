@@ -34,6 +34,10 @@ MODULE ServoDyn_Types
 USE StrucCtrl_Types
 USE NWTC_Library
 IMPLICIT NONE
+   ! A3 envelope: capacity for per-blade fixed storage arrays in ServoDyn (1..8). Legacy input
+   ! parsing still reads the first MaxBlSrvDLeg slots; see ServoDyn_IO.f90.
+   INTEGER(IntKi), PUBLIC, PARAMETER :: MaxBlSrvD      = 8_IntKi
+   INTEGER(IntKi), PUBLIC, PARAMETER :: MaxBlSrvDLeg   = 3_IntKi
 ! =========  SrvD_InitInputType  =======
   TYPE, PUBLIC :: SrvD_InitInputType
     CHARACTER(1024)  :: InputFile      !< Name of the input file [-]
@@ -99,12 +103,12 @@ IMPLICIT NONE
     LOGICAL  :: Echo = .false.      !< Echo the input file out [-]
     INTEGER(IntKi)  :: PCMode = 0_IntKi      !< Pitch control mode [-]
     REAL(DbKi)  :: TPCOn = 0.0_R8Ki      !< Time to enable active pitch control [unused when PCMode=0] [s]
-    REAL(ReKi) , DIMENSION(1:3)  :: PitNeut = 0.0_ReKi      !< Neutral pitch position--pitch spring moment is zero at this pitch [deg]
-    REAL(ReKi) , DIMENSION(1:3)  :: PitSpr = 0.0_ReKi      !< Blade-pitch spring constant [N-m/rad]
-    REAL(ReKi) , DIMENSION(1:3)  :: PitDamp = 0.0_ReKi      !< Blade-pitch damping constant [N-m/(rad/s)]
-    REAL(DbKi) , DIMENSION(1:3)  :: TPitManS = 0.0_R8Ki      !< Time to start override pitch maneuver for blade (K) and end standard pitch control [s]
-    REAL(ReKi) , DIMENSION(1:3)  :: PitManRat = 0.0_ReKi      !< Pitch rates at which override pitch maneuvers head toward final pitch angles [rad/s]
-    REAL(ReKi) , DIMENSION(1:3)  :: BlPitchF = 0.0_ReKi      !< Blade (K) final pitch for pitch maneuvers [radians]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: PitNeut = 0.0_ReKi      !< Neutral pitch position--pitch spring moment is zero at this pitch [deg]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: PitSpr = 0.0_ReKi      !< Blade-pitch spring constant [N-m/rad]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: PitDamp = 0.0_ReKi      !< Blade-pitch damping constant [N-m/(rad/s)]
+    REAL(DbKi) , DIMENSION(1:MaxBlSrvD)  :: TPitManS = 0.0_R8Ki      !< Time to start override pitch maneuver for blade (K) and end standard pitch control [s]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: PitManRat = 0.0_ReKi      !< Pitch rates at which override pitch maneuvers head toward final pitch angles [rad/s]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: BlPitchF = 0.0_ReKi      !< Blade (K) final pitch for pitch maneuvers [radians]
     INTEGER(IntKi)  :: VSContrl = 0_IntKi      !< Variable-speed control mode [-]
     INTEGER(IntKi)  :: GenModel = 0_IntKi      !< Generator model [used only when VSContrl=0] [-]
     REAL(ReKi)  :: GenEff = 0.0_ReKi      !< Generator efficiency [ignored by the Thevenin and user-defined generator models] [-]
@@ -194,10 +198,10 @@ IMPLICIT NONE
     REAL(ReKi)  :: YawRateCom = 0.0_ReKi      !< Nacelle yaw rate demanded from Bladed DLL [rad/s]
     REAL(ReKi)  :: GenTrq = 0.0_ReKi      !< Electrical generator torque from Bladed DLL [N-m]
     INTEGER(IntKi)  :: GenState = 0_IntKi      !< Generator state from Bladed DLL [-]
-    REAL(ReKi) , DIMENSION(1:3)  :: BlPitchCom = 0.0_ReKi      !< Commanded blade pitch angles [radians]
-    REAL(ReKi) , DIMENSION(1:3)  :: PrevBlPitch = 0.0_ReKi      !< Previously commanded blade pitch angles [radians]
-    REAL(ReKi) , DIMENSION(1:3)  :: BlAirfoilCom = 0.0_ReKi      !< Commanded Airfoil UserProp for blade.  Passed to AD15 for airfoil interpolation (must be same units as given in AD15 airfoil tables) [-]
-    REAL(ReKi) , DIMENSION(1:3)  :: PrevBlAirfoilCom = 0.0_ReKi      !< Previously commanded Airfoil UserProp for blade.  Passed to AD15 for airfoil interpolation (must be same units as given in AD15 airfoil tables) [-]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: BlPitchCom = 0.0_ReKi      !< Commanded blade pitch angles [radians]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: PrevBlPitch = 0.0_ReKi      !< Previously commanded blade pitch angles [radians]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: BlAirfoilCom = 0.0_ReKi      !< Commanded Airfoil UserProp for blade.  Passed to AD15 for airfoil interpolation (must be same units as given in AD15 airfoil tables) [-]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: PrevBlAirfoilCom = 0.0_ReKi      !< Previously commanded Airfoil UserProp for blade.  Passed to AD15 for airfoil interpolation (must be same units as given in AD15 airfoil tables) [-]
     REAL(ReKi)  :: ElecPwr_prev = 0.0_ReKi      !< Electrical power (from previous step), sent to Bladed DLL [W]
     REAL(ReKi)  :: GenTrq_prev = 0.0_ReKi      !< Electrical generator torque (from previous step), sent to Bladed DLL [N-m]
     LOGICAL  :: initialized = .false.      !< flag that determines if DLL has been called (for difference between CalcOutput and UpdateStates) [-]
@@ -236,8 +240,8 @@ IMPLICIT NONE
     REAL(ReKi)  :: NcIMURAzs = 0.0_ReKi      !< Nacelle inertial measurement unit angular (rotational) acceleration (absolute) [rad/s^2]
     REAL(ReKi)  :: RotPwr = 0.0_ReKi      !< Rotor power (this is equivalent to the low-speed shaft power) [W]
     REAL(ReKi)  :: LSSTipMxa = 0.0_ReKi      !< Rotating low-speed shaft bending moment at the shaft tip (teeter pin for 2-blader, apex of rotation for 3-blader) [N-m]
-    REAL(ReKi) , DIMENSION(1:3)  :: RootMyc = 0.0_ReKi      !< Out-of-plane moment (i.e., the moment caused by out-of-plane forces) at the blade root for each of the blades (max 3) [N-m]
-    REAL(ReKi) , DIMENSION(1:3)  :: RootMxc = 0.0_ReKi      !< In-plane moment (i.e., the moment caused by in-plane forces) at the blade root [N-m]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: RootMyc = 0.0_ReKi      !< Out-of-plane moment (i.e., the moment caused by out-of-plane forces) at the blade root for each of the blades (max 3) [N-m]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: RootMxc = 0.0_ReKi      !< In-plane moment (i.e., the moment caused by in-plane forces) at the blade root [N-m]
     REAL(ReKi)  :: LSShftFxa = 0.0_ReKi      !< Rotating low-speed shaft force x [N]
     REAL(ReKi)  :: LSShftFys = 0.0_ReKi      !< Nonrotating low-speed shaft force y [N]
     REAL(ReKi)  :: LSShftFzs = 0.0_ReKi      !< Nonrotating low-speed shaft force z [N]
@@ -475,11 +479,11 @@ IMPLICIT NONE
     REAL(ReKi)  :: TwrAccel = 0.0_ReKi      !< Tower acceleration for tower feedback control (user routine only) [m/s^2]
     REAL(ReKi)  :: YawErr = 0.0_ReKi      !< Yaw error [radians]
     REAL(ReKi)  :: WindDir = 0.0_ReKi      !< Wind direction [radians]
-    REAL(ReKi) , DIMENSION(1:3)  :: RootMyc = 0.0_ReKi      !< Out-of-plane moment (i.e., the moment caused by out-of-plane forces) at the blade root for each of the blades (max 3) [N-m]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: RootMyc = 0.0_ReKi      !< Out-of-plane moment (i.e., the moment caused by out-of-plane forces) at the blade root for each of the blades (max 3) [N-m]
     REAL(ReKi)  :: YawBrTAxp = 0.0_ReKi      !< Tower-top / yaw bearing fore-aft (translational) acceleration (absolute) [m/s^2]
     REAL(ReKi)  :: YawBrTAyp = 0.0_ReKi      !< Tower-top / yaw bearing side-to-side (translational) acceleration (absolute) [m/s^2]
     REAL(ReKi)  :: LSSTipPxa = 0.0_ReKi      !< Rotor azimuth angle (position) [radians]
-    REAL(ReKi) , DIMENSION(1:3)  :: RootMxc = 0.0_ReKi      !< In-plane moment (i.e., the moment caused by in-plane forces) at the blade root [N-m]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: RootMxc = 0.0_ReKi      !< In-plane moment (i.e., the moment caused by in-plane forces) at the blade root [N-m]
     REAL(ReKi)  :: LSSTipMxa = 0.0_ReKi      !< Rotating low-speed shaft bending moment at the shaft tip (teeter pin for 2-blader, apex of rotation for 3-blader) [N-m]
     REAL(ReKi)  :: LSSTipMya = 0.0_ReKi      !< Rotating low-speed shaft bending moment at the shaft tip (teeter pin for 2-blader, apex of rotation for 3-blader) [N-m]
     REAL(ReKi)  :: LSSTipMza = 0.0_ReKi      !< Rotating low-speed shaft bending moment at the shaft tip (teeter pin for 2-blader, apex of rotation for 3-blader) [N-m]

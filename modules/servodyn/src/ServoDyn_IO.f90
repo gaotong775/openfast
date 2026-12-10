@@ -798,7 +798,7 @@ subroutine Set_SrvD_Outs( p, y, m, AllOuts )
    AllOuts(GenPwr)  = 0.001*y%ElecPwr
    AllOuts(HSSBrTqC)= 0.001*y%HSSBrTrqC
 
-   DO K=1,p%NumBl
+   DO K=1,MIN(p%NumBl,MaxBlSrvDLeg)
       AllOuts( BlPitchC(K) )     = y%BlPitchCom(K)*R2D
       AllOuts( BlPRateC(K) )     = y%BlPRateCom(K)*R2D
       AllOuts( BlPitchM(K) )     = y%BlPitchMom(K)*0.001
@@ -1069,7 +1069,7 @@ subroutine ParseInputFileInfo( PriPath, InputFile, OutFileRoot, FileInfo_In, Inp
       if (Failed())  return;
 
       !  PitNeut  - Neutral pitch position--pitch spring moment is zero at this pitch (degrees)
-   do i=1,size(InputFileData%PitNeut)
+   do i=1,MIN(MaxBlSrvDLeg,size(InputFileData%PitNeut))
       TmpChr='PitNeut('//trim(Num2LStr(i))//')'
       call ParseVar( FileInfo_In, CurLine, trim(TmpChr), InputFileData%PitNeut(i), ErrStat2, ErrMsg2, UnEcho )
          if (Failed())  return;
@@ -1077,28 +1077,28 @@ subroutine ParseInputFileInfo( PriPath, InputFile, OutFileRoot, FileInfo_In, Inp
    InputFileData%PitNeut = InputFileData%PitNeut*D2R
 
       !  PitSpr  - Blade-pitch spring constant (N-m/rad)
-   do i=1,size(InputFileData%PitSpr)
+   do i=1,MIN(MaxBlSrvDLeg,size(InputFileData%PitSpr))
       TmpChr='PitSpr('//trim(Num2LStr(i))//')'
       call ParseVar( FileInfo_In, CurLine, trim(TmpChr), InputFileData%PitSpr(i), ErrStat2, ErrMsg2, UnEcho )
          if (Failed())  return;
    enddo
 
       !  PitDamp  - Blade-pitch damping constant (N-m/(rad/s))
-   do i=1,size(InputFileData%PitDamp)
+   do i=1,MIN(MaxBlSrvDLeg,size(InputFileData%PitDamp))
       TmpChr='PitDamp('//trim(Num2LStr(i))//')'
       call ParseVar( FileInfo_In, CurLine, trim(TmpChr), InputFileData%PitDamp(i), ErrStat2, ErrMsg2, UnEcho )
          if (Failed())  return;
    enddo
 
       !  TPitManS       - Time to start override pitch maneuver for blade 1 and end standard pitch control (s)
-   do i=1,size(InputFileData%TPitManS)
+   do i=1,MIN(MaxBlSrvDLeg,size(InputFileData%TPitManS))
       TmpChr='TPitManS('//trim(Num2LStr(i))//')'
       call ParseVar( FileInfo_In, CurLine, trim(TmpChr), InputFileData%TPitManS(i), ErrStat2, ErrMsg2, UnEcho )
          if (Failed())  return;
    enddo
 
       !  PitManRat      - Pitch rate at which override pitch maneuver heads toward final pitch angle for blade 1 (deg/s)
-   do i=1,size(InputFileData%PitManRat)
+   do i=1,MIN(MaxBlSrvDLeg,size(InputFileData%PitManRat))
       TmpChr='PitManRat('//trim(Num2LStr(i))//')'
       call ParseVar( FileInfo_In, CurLine, trim(TmpChr), InputFileData%PitManRat(i), ErrStat2, ErrMsg2, UnEcho )
          if (Failed())  return;
@@ -1106,7 +1106,7 @@ subroutine ParseInputFileInfo( PriPath, InputFile, OutFileRoot, FileInfo_In, Inp
    InputFileData%PitManRat = InputFileData%PitManRat*D2R
 
       !  BlPitchF       - Blade 1 final pitch for pitch maneuvers (degrees)
-   do i=1,size(InputFileData%BlPitchF)
+   do i=1,MIN(MaxBlSrvDLeg,size(InputFileData%BlPitchF))
       TmpChr='BlPitchF('//trim(Num2LStr(i))//')'
       call ParseVar( FileInfo_In, CurLine, trim(TmpChr), InputFileData%BlPitchF(i), ErrStat2, ErrMsg2, UnEcho )
          if (Failed())  return;
@@ -2508,12 +2508,12 @@ subroutine WrSumInfo4Simulink(p,SimulinkCtrlMode,UnSum)
       write(UnSum, '(8x,A5,4x,A3,3x,A)')  '2     ','<--','ElecPwr                '
       write(UnSum, '(8x,A5,4x,A3,3x,A)')  '3     ','<--','YawPosCom              '
       write(UnSum, '(8x,A5,4x,A3,3x,A)')  '4     ','<--','YawRateCom             '
-      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '5:7   ','<--','BlPitchCom             '
-      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '8     ','<--','HSSBrFrac              '
-      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '9:11  ','<--','BlAirfoilCom           '
-      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '12:31 ','<--','CableDeltaL            '
-      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '32:51 ','<--','CableDektaLdot         '
-      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '52:54 ','<--','Lidar focus (optional) '
+      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '5:12  ','<--','BlPitchCom (envelope 8; legacy 5:7)'
+      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '13    ','<--','HSSBrFrac (legacy 8)'
+      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '14:21 ','<--','BlAirfoilCom (envelope 8; legacy 9:11)'
+      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '22:41 ','<--','CableDeltaL (legacy 12:31)'
+      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '42:61 ','<--','CableDeltaLdot (legacy 32:51)'
+      write(UnSum, '(8x,A5,4x,A3,3x,A)')  '62:64 ','<--','Lidar focus (optional) '
    endif
 contains
    subroutine WrCtrlInfo( IsControlled, Desc, DataChans )

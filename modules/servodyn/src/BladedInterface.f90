@@ -1140,7 +1140,7 @@ SUBROUTINE Retrieve_avrSWAP( p, dll_data, ErrStat, ErrMsg )
 ! Records 42-46: demanded pitch positions or rates
    IF ( dll_data%Ptch_Cntrl == GH_DISCON_PITCH_CONTROL_INDIVIDUAL )  THEN ! Individual pitch control (p%Ptch_Cntrl == 1)
 !> * Records 42-44: Demanded Individual Pitch position (rad) (or pitch rate [rad/s])
-      DO K = 1,p%NumBl ! Loop through all blades avrSWAP(42), avrSWAP(43), and, if NumBl = 3, avrSWAP(44)
+      DO K = 1,MIN(p%NumBl,MaxBlSrvDLeg) ! Loop through all blades avrSWAP(42), avrSWAP(43), and, if NumBl = 3, avrSWAP(44)
          dll_data%BlPitchCom(K) = dll_data%avrSWAP( 41 + K )          ! Demanded individual pitch position of blade K (rad)
       ENDDO ! K - blades
 
