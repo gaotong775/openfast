@@ -26,7 +26,7 @@ MODULE ServoDyn
    USE StrucCtrl
    USE ServoDyn_IO
    
-   USE UserVSCont_Dual  ! <- module not in the FAST Framework! (#195-c dual-rotor opposed-rotation VS controller)
+   USE UserVSCont_Dispatch  ! <- module not in the FAST Framework! (#211 runtime KP/Dual dispatch over UserVSCont_KP + UserVSCont_Dual)
    USE PitchCntrl_ACH   ! <- module not in the FAST Framework!
    USE UserSubs         ! <- module not in the FAST Framework!
 
@@ -519,6 +519,10 @@ SUBROUTINE SrvD_Init( InitInp, u, p, x, xd, z, OtherState, y, m, Interval, InitO
    p%TrimCase    = InitInp%TrimCase
    p%TrimGain    = InitInp%TrimGain
    p%RotSpeedRef = InitInp%RotSpeedRef
+   p%RotDir      = InitInp%RotDir
+   ! Forward the authoritative rotor direction to the dual-rotor VS controller
+   ! (#211); no effect when the dispatch resolves to the KP look-up routine.
+   CALL SetDualContext( -1_IntKi, p%RotDir )
 
    if (.not. InitInp%Linearize) then
       p%TrimCase = TrimCase_none

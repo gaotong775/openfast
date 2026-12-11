@@ -29,7 +29,7 @@ module UserVSCont_Dual
    USE Precision
    IMPLICIT NONE
    PRIVATE
-   PUBLIC :: UserVSCont, UserGen
+   PUBLIC :: UserVSCont, UserGen, SetContext
 
    ! ---- configuration (saved, loaded once) ----
    LOGICAL, SAVE :: cfgLoaded = .FALSE.
@@ -46,9 +46,26 @@ module UserVSCont_Dual
    REAL(ReKi), SAVE :: tlp(2)  = 0.0_ReKi
    LOGICAL, SAVE  :: stInit = .FALSE.
 
+   ! ---- authoritative rotation context injected by the glue/SD layer (#211) ----
+   ! NOTE: the two SD instances share this module, so a single SAVE direction
+   ! would be overwritten instance-to-instance. The real-time slot split still
+   ! keys off the signed HSS speed (proven in #195/#207); rotDir/rotNum are
+   ! stored for diagnostics and a future per-rotor context array.
+   INTEGER(IntKi), SAVE :: rotDirAuth = 0_IntKi
+   INTEGER(IntKi), SAVE :: rotNum = -1_IntKi
+
    REAL(ReKi), PARAMETER :: PI = 3.14159265358979323846_ReKi
 
 CONTAINS
+
+!=======================================================================
+SUBROUTINE SetContext( rotorNum, rotDir )
+   ! Inject the authoritative rotor index / direction from the glue layer.
+   IMPLICIT NONE
+   INTEGER(IntKi), INTENT(IN) :: rotorNum, rotDir
+   rotNum    = rotorNum
+   rotDirAuth = rotDir
+END SUBROUTINE SetContext
 
 !=======================================================================
 SUBROUTINE UserGen ( HSS_Spd, LSS_Spd, NumBl, ZTime, DT, GenEff, DelGenTrq, DirRoot, GenTrq, ElecPwr )
@@ -127,6 +144,10 @@ SUBROUTINE UserVSCont ( HSS_Spd, LSS_Spd, NumBl, ZTime, DT, GenEff, DelGenTrq, D
    !--------------------------------------------------------------------
    ! Turn the measured speed into the turning frame (rotor side, positive).
    !--------------------------------------------------------------------
+   ! Split the two instances by the signed HSS speed (R1 positive slot 1,
+   ! R2 negative slot 2). The authoritative RotDir injected by the glue layer
+   ! is stored in rotDirAuth for diagnostics; per-rotor state isolation already
+   ! holds through this speed-sign slot.
    IF ( HSS_Spd >= 0.0_ReKi ) THEN
       s = 1.0_ReKi
       slot = 1

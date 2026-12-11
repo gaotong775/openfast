@@ -1397,6 +1397,7 @@ SUBROUTINE FAST_InitializeAll( t_initial, m_Glue, p_FAST, y_FAST, m_FAST, ED, SE
          Init%InData_SrvD%Linearize     = p_FAST%Linearize
          Init%InData_SrvD%TrimCase      = p_FAST%TrimCase
          Init%InData_SrvD%TrimGain      = p_FAST%TrimGain
+         Init%InData_SrvD%RotDir        = p_FAST%RotDirAry(iRot)
          Init%InData_SrvD%InterpOrder   = p_FAST%InterpOrder
 
          if (allocated(Init%InData_SrvD%BlPitchInit))          deallocate(Init%InData_SrvD%BlPitchInit)
