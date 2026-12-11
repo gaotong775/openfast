@@ -26,7 +26,7 @@ MODULE ServoDyn
    USE StrucCtrl
    USE ServoDyn_IO
    
-   USE UserVSCont_KP    ! <- module not in the FAST Framework!
+   USE UserVSCont_Dual  ! <- module not in the FAST Framework! (#195-c dual-rotor opposed-rotation VS controller)
    USE PitchCntrl_ACH   ! <- module not in the FAST Framework!
    USE UserSubs         ! <- module not in the FAST Framework!
 
@@ -2716,8 +2716,9 @@ SUBROUTINE ValidatePrimaryData( InitInp, InputFileData, ErrStat, ErrMsg )
 
       if ( InputFileData%PCMode /= ControlMode_NONE ) &
          call SetErrStat(ErrID_Fatal,"PCMode must be 0 for linearization.",ErrStat,ErrMsg,RoutineName)
-      if ( InputFileData%VSContrl /= ControlMode_NONE .and. InputFileData%VSContrl /= ControlMode_SIMPLE ) &
-         call SetErrStat(ErrID_Fatal,"VSContrl must be 0 or 1 for linearization.",ErrStat,ErrMsg,RoutineName)
+      if ( InputFileData%VSContrl /= ControlMode_NONE .and. InputFileData%VSContrl /= ControlMode_SIMPLE .and. &
+           InputFileData%VSContrl /= ControlMode_USER ) &
+         call SetErrStat(ErrID_Fatal,"VSContrl must be 0, 1, or 3 for linearization.",ErrStat,ErrMsg,RoutineName)
       if ( InputFileData%GenModel /= ControlMode_SIMPLE .and. InputFileData%GenModel /= ControlMode_ADVANCED ) &
          call SetErrStat(ErrID_Fatal,"GenModel must be 1 or 2 for linearization.",ErrStat,ErrMsg,RoutineName)
 
