@@ -1439,7 +1439,7 @@ SUBROUTINE FAST_InitializeAll( t_initial, m_Glue, p_FAST, y_FAST, m_FAST, ED, SE
             Init%InData_SrvD%PtfmTransDisp(1:3)    = ED%y(iRot)%PlatformPtMesh%TranslationDisp(1:3,1)    ! R8Ki
             Init%InData_SrvD%PtfmRefOrient(1:3,1:3)= ED%y(iRot)%PlatformPtMesh%RefOrientation(1:3,1:3,1) ! R8Ki
             Init%InData_SrvD%PtfmOrient(1:3,1:3)   = ED%y(iRot)%PlatformPtMesh%Orientation(1:3,1:3,1)    ! R8Ki
-            Init%InData_SrvD%RotSpeedRef           = Init%OutData_ED(iRot)%RotSpeed
+            Init%InData_SrvD%RotSpeedRef           = REAL(p_FAST%RotDirAry(iRot),ReKi) * Init%OutData_ED(iRot)%RotSpeed
             Init%InData_SrvD%BlPitchInit           = Init%OutData_ED(iRot)%BlPitch
          endif
 
