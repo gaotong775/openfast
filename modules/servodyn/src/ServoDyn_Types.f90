@@ -64,7 +64,9 @@ IMPLICIT NONE
     REAL(ReKi)  :: AirDens = 0.0_ReKi      !< air density [kg/m^3]
     INTEGER(IntKi)  :: TrimCase = 0_IntKi      !< Controller parameter to be trimmed {1:yaw; 2:torque; 3:pitch} [used only if CalcSteady=True] [-]
     REAL(ReKi)  :: TrimGain = 0.0_ReKi      !< Proportional gain for the rotational speed error (>0) [used only if TrimCase>0] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
+    REAL(ReKi)  :: TrimKp = 0.0_ReKi      !< Optional explicit proportional gain of the trim PI controller (>0); if <=0 the legacy mapping Kp=1000*TrimGain is used [used only if TrimCase>0] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
     REAL(ReKi)  :: RotSpeedRef = 0.0_ReKi      !< Reference rotor speed [rad/s]
+    REAL(ReKi)  :: TrimKi = 0.0_ReKi      !< Optional explicit integral gain of the trim PI controller (>0, per second); if <=0 the legacy mapping Ki=160*TrimGain is used [used only if TrimCase>0] [rad/(rad/s)/s for yaw or pitch; Nm/(rad/s)/s for torque]
     INTEGER(IntKi)  :: RotDir = 1_IntKi        !< Rotation direction sign of this rotor (+1/-1), from glue RotDirAry [-]
     REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE  :: BladeRootRefPos      !< X-Y-Z reference position of each blade root (3 x NumBlades) [m]
     REAL(R8Ki) , DIMENSION(:,:), ALLOCATABLE  :: BladeRootTransDisp      !< X-Y-Z translation from reference position at init of each blade root (3 x NumBlades) [m]
@@ -444,7 +446,9 @@ IMPLICIT NONE
     REAL(ReKi)  :: AirDens = 0.0_ReKi      !< air density [kg/m^3]
     INTEGER(IntKi)  :: TrimCase = 0_IntKi      !< Controller parameter to be trimmed {1:yaw; 2:torque; 3:pitch} [used only if CalcSteady=True] [-]
     REAL(ReKi)  :: TrimGain = 0.0_ReKi      !< Proportional gain for the rotational speed error (>0) [used only if TrimCase>0] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
+    REAL(ReKi)  :: TrimKp = 0.0_ReKi      !< Optional explicit proportional gain of the trim PI controller (>0); if <=0 the legacy mapping Kp=1000*TrimGain is used [used only if TrimCase>0] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
     REAL(ReKi)  :: RotSpeedRef = 0.0_ReKi      !< Reference rotor speed [rad/s]
+    REAL(ReKi)  :: TrimKi = 0.0_ReKi      !< Optional explicit integral gain of the trim PI controller (>0, per second); if <=0 the legacy mapping Ki=160*TrimGain is used [used only if TrimCase>0] [rad/(rad/s)/s for yaw or pitch; Nm/(rad/s)/s for torque]
     INTEGER(IntKi)  :: RotDir = 1_IntKi        !< Rotation direction sign of this rotor (+1/-1), authoritative direction for the dual-rotor VS controller [-]
     TYPE(StC_ParameterType) , DIMENSION(:), ALLOCATABLE  :: BStC      !< StC module parameters - blade [-]
     TYPE(StC_ParameterType) , DIMENSION(:), ALLOCATABLE  :: NStC      !< StC module parameters - nacelle [-]
@@ -687,7 +691,9 @@ subroutine SrvD_CopyInitInput(SrcInitInputData, DstInitInputData, CtrlCode, ErrS
    DstInitInputData%AirDens = SrcInitInputData%AirDens
    DstInitInputData%TrimCase = SrcInitInputData%TrimCase
    DstInitInputData%TrimGain = SrcInitInputData%TrimGain
+   DstInitInputData%TrimKp = SrcInitInputData%TrimKp
    DstInitInputData%RotSpeedRef = SrcInitInputData%RotSpeedRef
+   DstInitInputData%TrimKi = SrcInitInputData%TrimKi
    if (allocated(SrcInitInputData%BladeRootRefPos)) then
       LB(1:2) = lbound(SrcInitInputData%BladeRootRefPos)
       UB(1:2) = ubound(SrcInitInputData%BladeRootRefPos)
@@ -819,7 +825,9 @@ subroutine SrvD_PackInitInput(RF, Indata)
    call RegPack(RF, InData%AirDens)
    call RegPack(RF, InData%TrimCase)
    call RegPack(RF, InData%TrimGain)
+   call RegPack(RF, InData%TrimKp)
    call RegPack(RF, InData%RotSpeedRef)
+   call RegPack(RF, InData%TrimKi)
    call RegPackAlloc(RF, InData%BladeRootRefPos)
    call RegPackAlloc(RF, InData%BladeRootTransDisp)
    call RegPackAlloc(RF, InData%BladeRootOrient)
@@ -867,7 +875,9 @@ subroutine SrvD_UnPackInitInput(RF, OutData)
    call RegUnpack(RF, OutData%AirDens); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimCase); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimGain); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TrimKp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%RotSpeedRef); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TrimKi); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BladeRootRefPos); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BladeRootTransDisp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BladeRootOrient); if (RegCheckErr(RF, RoutineName)) return
@@ -3978,7 +3988,9 @@ subroutine SrvD_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%AirDens = SrcParamData%AirDens
    DstParamData%TrimCase = SrcParamData%TrimCase
    DstParamData%TrimGain = SrcParamData%TrimGain
+   DstParamData%TrimKp = SrcParamData%TrimKp
    DstParamData%RotSpeedRef = SrcParamData%RotSpeedRef
+   DstParamData%TrimKi = SrcParamData%TrimKi
    if (allocated(SrcParamData%BStC)) then
       LB(1:1) = lbound(SrcParamData%BStC)
       UB(1:1) = ubound(SrcParamData%BStC)
@@ -4258,7 +4270,9 @@ subroutine SrvD_PackParam(RF, Indata)
    call RegPack(RF, InData%AirDens)
    call RegPack(RF, InData%TrimCase)
    call RegPack(RF, InData%TrimGain)
+   call RegPack(RF, InData%TrimKp)
    call RegPack(RF, InData%RotSpeedRef)
+   call RegPack(RF, InData%TrimKi)
    call RegPack(RF, allocated(InData%BStC))
    if (allocated(InData%BStC)) then
       call RegPackBounds(RF, 1, lbound(InData%BStC), ubound(InData%BStC))
@@ -4419,7 +4433,9 @@ subroutine SrvD_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%AirDens); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimCase); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimGain); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TrimKp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%RotSpeedRef); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TrimKi); if (RegCheckErr(RF, RoutineName)) return
    if (allocated(OutData%BStC)) deallocate(OutData%BStC)
    call RegUnpack(RF, IsAllocAssoc); if (RegCheckErr(RF, RoutineName)) return
    if (IsAllocAssoc) then

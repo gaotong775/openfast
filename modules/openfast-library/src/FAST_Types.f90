@@ -228,7 +228,9 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: TrimCase = 0_IntKi      !< Controller parameter to be trimmed {1:yaw; 2:torque; 3:pitch} [unused if Linearize=False; used only if CalcSteady=True] [-]
     REAL(ReKi)  :: TrimTol = 0.0_ReKi      !< Tolerance for the rotational speed convergence (>0) [unused if Linearize=False; used only if CalcSteady=True] [-]
     REAL(ReKi)  :: TrimGain = 0.0_ReKi      !< Proportional gain for the rotational speed error (>0) [unused if Linearize=False; used only if CalcSteady=True] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
+    REAL(ReKi)  :: TrimKp = 0.0_ReKi      !< Optional explicit proportional gain of the trim PI controller (>0); if <=0 the legacy mapping Kp=1000*TrimGain is used [unused if Linearize=False; used only if CalcSteady=True] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
     REAL(ReKi)  :: Twr_Kdmp = 0.0_ReKi      !< Damping factor for the tower [unused if Linearize=False; used only if CalcSteady=True] [N/(m/s)]
+    REAL(ReKi)  :: TrimKi = 0.0_ReKi      !< Optional explicit integral gain of the trim PI controller (>0, per second); if <=0 the legacy mapping Ki=160*TrimGain is used [unused if Linearize=False; used only if CalcSteady=True] [rad/(rad/s)/s for yaw or pitch; Nm/(rad/s)/s for torque]
     REAL(ReKi)  :: Bld_Kdmp = 0.0_ReKi      !< Damping factor for the blades [unused if Linearize=False; used only if CalcSteady=True] [N/(m/s)]
     INTEGER(IntKi)  :: NLinTimes = 0_IntKi      !< Number of LinTimes, or equally-spaced azimuth steps in periodic linearized model (>0)[unused if Linearize=False] [-]
     REAL(DbKi)  :: AzimDelta = 0.0_R8Ki      !< difference between two consecutive azimuth positions in CalcSteady algorithm [rad]
@@ -1353,7 +1355,9 @@ subroutine FAST_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%TrimCase = SrcParamData%TrimCase
    DstParamData%TrimTol = SrcParamData%TrimTol
    DstParamData%TrimGain = SrcParamData%TrimGain
+   DstParamData%TrimKp = SrcParamData%TrimKp
    DstParamData%Twr_Kdmp = SrcParamData%Twr_Kdmp
+   DstParamData%TrimKi = SrcParamData%TrimKi
    DstParamData%Bld_Kdmp = SrcParamData%Bld_Kdmp
    DstParamData%NLinTimes = SrcParamData%NLinTimes
    DstParamData%AzimDelta = SrcParamData%AzimDelta
@@ -1572,7 +1576,9 @@ subroutine FAST_PackParam(RF, Indata)
    call RegPack(RF, InData%TrimCase)
    call RegPack(RF, InData%TrimTol)
    call RegPack(RF, InData%TrimGain)
+   call RegPack(RF, InData%TrimKp)
    call RegPack(RF, InData%Twr_Kdmp)
+   call RegPack(RF, InData%TrimKi)
    call RegPack(RF, InData%Bld_Kdmp)
    call RegPack(RF, InData%NLinTimes)
    call RegPack(RF, InData%AzimDelta)
@@ -1701,7 +1707,9 @@ subroutine FAST_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%TrimCase); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimTol); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimGain); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TrimKp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%Twr_Kdmp); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%TrimKi); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%Bld_Kdmp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%NLinTimes); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%AzimDelta); if (RegCheckErr(RF, RoutineName)) return

@@ -62,14 +62,6 @@ MODULE ServoDyn
    INTEGER(IntKi), PARAMETER, PUBLIC :: TrimCase_torque = 2
    INTEGER(IntKi), PARAMETER, PUBLIC :: TrimCase_pitch  = 3
 
-      ! Optional explicit trim gains supplied by the FAST glue from the primary input
-      ! file (#223 stage 2).  Negative sentinel = not supplied; SrvD_UpdateDiscState then
-      ! falls back to OPENFAST_TRIM_KP/KI and finally to the legacy single-knob mapping.
-      ! Module-level (not per-instance) on purpose: trim gains are run-global, and this
-      ! avoids touching the generated input/parameter types on this branch.
-   REAL(ReKi), SAVE :: SrvD_TrimKpFile = -1.0_ReKi
-   REAL(ReKi), SAVE :: SrvD_TrimKiFile = -1.0_ReKi
-
       ! ..... Public Subroutines ...................................................................................................
 
    PUBLIC :: SrvD_Init                           ! Initialization routine
@@ -82,8 +74,6 @@ MODULE ServoDyn
    PUBLIC :: SrvD_CalcConstrStateResidual        ! Tight coupling routine for returning the constraint state residual
    PUBLIC :: SrvD_CalcContStateDeriv             ! Tight coupling routine for computing derivatives of continuous states
    PUBLIC :: SrvD_UpdateDiscState                ! Tight coupling routine for updating discrete states
-
-   PUBLIC :: SrvD_SetTrimGains                   ! Optional explicit trim gains from the FAST input file
 
    PUBLIC :: SrvD_JacobianPInput                 ! Routine to compute the Jacobians of the output (Y), continuous- (X), discrete-
                                                  !   (Xd), and constraint-state (Z) equations all with respect to the inputs (u)
@@ -99,18 +89,6 @@ MODULE ServoDyn
 
 
 CONTAINS
-!----------------------------------------------------------------------------------------------------------------------------------
-!> Store optional explicit trim gains read from the FAST primary input file (#223).
-!! Negative or zero arguments mean "not supplied" (legacy mapping applies).
-SUBROUTINE SrvD_SetTrimGains( TrimKp, TrimKi )
-
-   REAL(ReKi), INTENT(IN) :: TrimKp  !< Proportional gain (units of the trim case)
-   REAL(ReKi), INTENT(IN) :: TrimKi  !< Integral gain per second
-
-   IF ( TrimKp > 0.0_ReKi ) SrvD_TrimKpFile = TrimKp
-   IF ( TrimKi > 0.0_ReKi ) SrvD_TrimKiFile = TrimKi
-
-END SUBROUTINE SrvD_SetTrimGains
 !----------------------------------------------------------------------------------------------------------------------------------
 !> This routine is called at the start of the simulation to perform initialization steps.
 !! The parameters are set here and not changed during the simulation.
@@ -540,6 +518,8 @@ SUBROUTINE SrvD_Init( InitInp, u, p, x, xd, z, OtherState, y, m, Interval, InitO
    xd%CtrlOffset = 0.0_ReKi ! initialize before first use with TrimCase in linearization
    p%TrimCase    = InitInp%TrimCase
    p%TrimGain    = InitInp%TrimGain
+   p%TrimKp      = InitInp%TrimKp
+   p%TrimKi      = InitInp%TrimKi
    p%RotSpeedRef = InitInp%RotSpeedRef
    p%RotDir      = InitInp%RotDir
    ! Forward the authoritative rotor direction to the dual-rotor VS controller
@@ -2303,10 +2283,11 @@ SUBROUTINE SrvD_UpdateDiscState( t, u, p, x, xd, z, OtherState, m, ErrStat, ErrM
             write(envBuf,'(A,ES12.4,A,ES12.4,A)') '  Trim gains overridden: Kp=', TrimKpEff, ' Ki=', TrimKiEff, ' 1/s'
             call WrScr(trim(envBuf))
          end if
-         ! Gains passed in from the FAST primary input file win over the environment.
-         if (SrvD_TrimKpFile > 0.0_ReKi) TrimKpEff = SrvD_TrimKpFile
-         if (SrvD_TrimKiFile > 0.0_ReKi) TrimKiEff = SrvD_TrimKiFile
-         if (SrvD_TrimKpFile > 0.0_ReKi .or. SrvD_TrimKiFile > 0.0_ReKi) TrimPIOverride = .TRUE.
+         ! Gains passed in from the FAST primary input file (p%TrimKp/p%TrimKi,
+         ! registry fields as of #223 stage 2-b) win over the environment.
+         if (p%TrimKp > 0.0_ReKi) TrimKpEff = p%TrimKp
+         if (p%TrimKi > 0.0_ReKi) TrimKiEff = p%TrimKi
+         if (p%TrimKp > 0.0_ReKi .or. p%TrimKi > 0.0_ReKi) TrimPIOverride = .TRUE.
       end if
 
       select case (p%TrimCase)

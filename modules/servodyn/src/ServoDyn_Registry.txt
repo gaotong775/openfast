@@ -40,6 +40,8 @@ typedef	^	InitInputType	ReKi	AvgWindSpeed	-	-	-	"average wind speed for the simu
 typedef	^	InitInputType	ReKi	AirDens	-	-	-	"air density"	kg/m^3
 typedef	^	InitInputType	IntKi	TrimCase	-	-	-	"Controller parameter to be trimmed {1:yaw; 2:torque; 3:pitch} [used only if CalcSteady=True]"	-
 typedef	^	InitInputType	ReKi	TrimGain	-	-	-	"Proportional gain for the rotational speed error (>0) [used only if TrimCase>0]"	"rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque"
+typedef	^	InitInputType	ReKi	TrimKp	-	-	-	"Optional explicit proportional gain of the trim PI controller (>0); if <=0 the legacy mapping Kp=1000*TrimGain is used [used only if TrimCase>0]"	"rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque"
+typedef	^	InitInputType	ReKi	TrimKi	-	-	-	"Optional explicit integral gain of the trim PI controller (>0, per second); if <=0 the legacy mapping Ki=160*TrimGain is used [used only if TrimCase>0]"	"rad/(rad/s)/s for yaw or pitch; Nm/(rad/s)/s for torque"
 typedef	^	InitInputType	ReKi	RotSpeedRef	-	-	-	"Reference rotor speed"	"rad/s"
 typedef	^	InitInputType	ReKi	BladeRootRefPos	{:}{:}	-	-	"X-Y-Z reference position of each blade root (3 x NumBlades)"	m
 typedef	^	InitInputType	R8Ki	BladeRootTransDisp	{:}{:}	-	-	"X-Y-Z translation from reference position at init of each blade root (3 x NumBlades)"	m
@@ -432,6 +434,8 @@ typedef	^	ParameterType	ReKi	AirDens	-	-	-	"air density"	kg/m^3
 # parameters for trim-case (linearization):
 typedef	^	ParameterType	IntKi	TrimCase	-	-	-	"Controller parameter to be trimmed {1:yaw; 2:torque; 3:pitch} [used only if CalcSteady=True]"	-
 typedef	^	ParameterType	ReKi	TrimGain	-	-	-	"Proportional gain for the rotational speed error (>0) [used only if TrimCase>0]"	"rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque"
+typedef	^	ParameterType	ReKi	TrimKp	-	-	-	"Optional explicit proportional gain of the trim PI controller (>0); if <=0 the legacy mapping Kp=1000*TrimGain is used [used only if TrimCase>0]"	"rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque"
+typedef	^	ParameterType	ReKi	TrimKi	-	-	-	"Optional explicit integral gain of the trim PI controller (>0, per second); if <=0 the legacy mapping Ki=160*TrimGain is used [used only if TrimCase>0]"	"rad/(rad/s)/s for yaw or pitch; Nm/(rad/s)/s for torque"
 typedef	^	ParameterType	ReKi	RotSpeedRef	-	-	-	"Reference rotor speed"	"rad/s"
 # parameters for other modules:
 typedef	^	ParameterType	StC_ParameterType	BStC	{:}	-	-	"StC module parameters - blade"	-

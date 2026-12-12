@@ -48,7 +48,6 @@ MODULE FAST_Subs
    use SoilDyn, only: SlD_Init
    use SubDyn, only: SD_Init
    use ServoDyn, only: SrvD_Init, &
-                       SrvD_SetTrimGains, &
                        Cmpl4SFun, &
                        Cmpl4LV, &
                        TrimCase_none, &
@@ -1398,6 +1397,8 @@ SUBROUTINE FAST_InitializeAll( t_initial, m_Glue, p_FAST, y_FAST, m_FAST, ED, SE
          Init%InData_SrvD%Linearize     = p_FAST%Linearize
          Init%InData_SrvD%TrimCase      = p_FAST%TrimCase
          Init%InData_SrvD%TrimGain      = p_FAST%TrimGain
+         Init%InData_SrvD%TrimKp        = p_FAST%TrimKp
+         Init%InData_SrvD%TrimKi        = p_FAST%TrimKi
          Init%InData_SrvD%RotDir        = p_FAST%RotDirAry(iRot)
          Init%InData_SrvD%InterpOrder   = p_FAST%InterpOrder
 
@@ -3381,8 +3382,8 @@ SUBROUTINE FAST_ReadPrimaryFile( InputFile, p, m_FAST, OverrideAbortErrLev, ErrS
 
       ! TrimKp / TrimKi - optional explicit trim gains (#223 stage 2).  Two numeric-only
       ! lines may follow TrimGain; files without them (every existing input) keep the
-      ! legacy single-knob mapping, so this stays backward compatible without touching
-      ! the generated FAST/ServoDyn types.  Gains are handed straight to ServoDyn.
+      ! legacy single-knob mapping.  The values are stored in the registry fields
+      ! p%TrimKp/p%TrimKi and flow to ServoDyn through Init%InData_SrvD.
       ! Precedence: these lines > OPENFAST_TRIM_KP/KI environment > legacy mapping.
    block
       character(1024) :: TrimGainLine
@@ -3396,7 +3397,8 @@ SUBROUTINE FAST_ReadPrimaryFile( InputFile, p, m_FAST, OverrideAbortErrLev, ErrS
             ! Two numbers on the line -> the optional trim-gain line is present.  Zero or
             ! negative values mean "keep the legacy mapping", not a parse fallback.
             if (TrimKpIn > 0.0_ReKi .and. TrimKiIn > 0.0_ReKi) then
-               call SrvD_SetTrimGains(TrimKpIn, TrimKiIn)
+               p%TrimKp = TrimKpIn
+               p%TrimKi = TrimKiIn
                call WrScr('  Trim gains from the FAST input file: Kp='//trim(num2lstr(TrimKpIn))//' Ki='//trim(num2lstr(TrimKiIn))//' 1/s')
             else
                call WrScr('  Trim gains in the FAST input file ignored (Kp and Ki must both be > 0); using the legacy mapping.')
