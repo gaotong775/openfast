@@ -2208,6 +2208,18 @@ SUBROUTINE SrvD_UpdateDiscState( t, u, p, x, xd, z, OtherState, m, ErrStat, ErrM
       integer(IntKi)                                 :: j           ! Index to instance of StC for location
       real(ReKi)                                     :: speedErr
       real(ReKi)                                     :: intgNew
+      ! Optional explicit trim gains (#223 stage 1: environment override only, so no
+      ! input-file change and no baseline regeneration).  Legacy mapping is
+      ! Kp = 1000*TrimGain and Ki = TrimGain/TrimDTRef [1/s]; unset keeps the legacy
+      ! formula untouched (bit-identical default path).
+      logical, SAVE                                  :: TrimPIInit = .FALSE.
+      logical, SAVE                                  :: TrimPIOverride = .FALSE.
+      real(ReKi), SAVE                               :: TrimKpEff = 0.0_ReKi
+      real(ReKi), SAVE                               :: TrimKiEff = 0.0_ReKi
+      real(ReKi)                                     :: speedErrRaw
+      character(32)                                  :: gainName
+      real(ReKi)                                     :: gainVals(2)
+      integer(IntKi)                                 :: ig
       ! Runtime-resolved torque-trim integral guard (see IntgLimit).  SAVE so the
       ! environment override is parsed once per process, not every discrete step.
       real(ReKi), SAVE                               :: IntgLimitEff = -1.0_ReKi
@@ -2236,6 +2248,41 @@ SUBROUTINE SrvD_UpdateDiscState( t, u, p, x, xd, z, OtherState, m, ErrStat, ErrM
       ErrStat = ErrID_None
       ErrMsg  = ""
 
+      !---- optional explicit trim gains (#223 stage 1) ----------------------
+      ! Read once per process.  Defaults reproduce the legacy single-knob mapping so
+      ! setting only one of the two variables leaves the other on its legacy value.
+      if (.not. TrimPIInit) then
+         TrimPIInit = .TRUE.
+         TrimKpEff = 1000.0_ReKi * p%TrimGain
+         TrimKiEff = 160.0_ReKi * p%TrimGain      ! = TrimGain / 0.00625 s^-1
+         gainVals(1) = TrimKpEff
+         gainVals(2) = TrimKiEff
+         TrimPIOverride = .FALSE.
+         do ig = 1, 2
+            if (ig == 1) then
+               gainName = 'OPENFAST_TRIM_KP'
+            else
+               gainName = 'OPENFAST_TRIM_KI'
+            end if
+            call get_environment_variable(trim(gainName), envBuf, envLen, envStat)
+            if (envStat == 0 .and. envLen > 0) then
+               read(envBuf, *, iostat=rdStat) envVal
+               if (rdStat == 0 .and. envVal > 0.0_ReKi) then
+                  gainVals(ig) = envVal
+                  TrimPIOverride = .TRUE.
+               else
+                  call WrScr('  WARNING: '//trim(gainName)//' ignored (needs a positive number).')
+               end if
+            end if
+         end do
+         if (TrimPIOverride) then
+            TrimKpEff = gainVals(1)
+            TrimKiEff = gainVals(2)
+            write(envBuf,'(A,ES12.4,A,ES12.4,A)') '  Trim gains overridden: Kp=', TrimKpEff, ' Ki=', TrimKiEff, ' 1/s'
+            call WrScr(trim(envBuf))
+         end if
+      end if
+
       select case (p%TrimCase)
       case (TrimCase_yaw)
          speedErr = (u%RotSpeed - p%RotSpeedRef) * sign(p%TrimGain, p%YawNeut + xd%CtrlOffset)
@@ -2244,16 +2291,23 @@ SUBROUTINE SrvD_UpdateDiscState( t, u, p, x, xd, z, OtherState, m, ErrStat, ErrM
          xd%CtrlIntegral = xd%CtrlIntegral + speedErr
          xd%CtrlOffset = xd%CtrlIntegral + speedErr * 100.0_ReKi
       case (TrimCase_torque, TrimCase_pitch)
-         speedErr = (u%RotSpeed - p%RotSpeedRef) * p%TrimGain
-         ! Integral accumulates per discrete step (upstream trim-solver semantics;
-         ! NOT a continuous PI: no DT factor, TrimGain carries the step-scaled gain).
+         if (TrimPIOverride) then
+            ! Explicit-gain PI: Kp is the direct proportional gain, Ki is per second,
+            ! so DT enters only through the integral increment (inherently DT-invariant).
+            speedErrRaw = u%RotSpeed - p%RotSpeedRef
+            intgNew = xd%CtrlIntegral + TrimKiEff * speedErrRaw * real(p%DT, ReKi)
+         else
+            speedErr = (u%RotSpeed - p%RotSpeedRef) * p%TrimGain
+            ! Integral accumulates per discrete step (upstream trim-solver semantics;
+            ! NOT a continuous PI: no DT factor, TrimGain carries the step-scaled gain).
 #ifdef OPENFAST_TRIM_DT_NORM
-         ! Dimension-normalized variant: scale by DT/TrimDTRef so the integral gain is
-         ! per unit time and the trim no longer depends on the case DT.  See TrimDTRef.
-         intgNew = xd%CtrlIntegral + speedErr * real(p%DT/TrimDTRef, ReKi)
+            ! Dimension-normalized variant: scale by DT/TrimDTRef so the integral gain is
+            ! per unit time and the trim no longer depends on the case DT.  See TrimDTRef.
+            intgNew = xd%CtrlIntegral + speedErr * real(p%DT/TrimDTRef, ReKi)
 #else
-         intgNew = xd%CtrlIntegral + speedErr
+            intgNew = xd%CtrlIntegral + speedErr
 #endif
+         end if
          if (p%TrimCase == TrimCase_torque) then
             ! Conditional-integration anti-windup: clamp and stop accumulating when
             ! the torque integral saturates at the wide guard limit.
@@ -2277,7 +2331,11 @@ SUBROUTINE SrvD_UpdateDiscState( t, u, p, x, xd, z, OtherState, m, ErrStat, ErrM
             intgNew = min( max(intgNew, -IntgLimitEff), IntgLimitEff )
          end if
          xd%CtrlIntegral = intgNew
-         xd%CtrlOffset = xd%CtrlIntegral + speedErr * 1000.0_ReKi
+         if (TrimPIOverride) then
+            xd%CtrlOffset = intgNew + TrimKpEff * speedErrRaw
+         else
+            xd%CtrlOffset = xd%CtrlIntegral + speedErr * 1000.0_ReKi
+         end if
 !     case default
 !        xd%CtrlOffset = 0.0_ReKi ! same as initialized value
       end select
