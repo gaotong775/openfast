@@ -2207,6 +2207,29 @@ SUBROUTINE SrvD_UpdateDiscState( t, u, p, x, xd, z, OtherState, m, ErrStat, ErrM
       CHARACTER(ErrMsgLen)                           :: ErrMsg2
       integer(IntKi)                                 :: j           ! Index to instance of StC for location
       real(ReKi)                                     :: speedErr
+      real(ReKi)                                     :: intgNew
+      ! Runtime-resolved torque-trim integral guard (see IntgLimit).  SAVE so the
+      ! environment override is parsed once per process, not every discrete step.
+      real(ReKi), SAVE                               :: IntgLimitEff = -1.0_ReKi
+      character(64)                                  :: envBuf
+      integer(IntKi)                                 :: envLen
+      integer(IntKi)                                 :: envStat
+      integer(IntKi)                                 :: rdStat
+      real(ReKi)                                     :: envVal
+      ! Anti-windup fuse on the torque trim integral (HSS N·m), set well above the
+      ! normal operating range: dual-rotor opposed case peaks ~4054; single-rotor
+      ! rated generator torque ~4.31e4. A wide guard against unbounded integral
+      ! drift, not a working-point limit; the normal trim trajectory never reaches it.
+      real(ReKi), PARAMETER                          :: IntgLimit = 1.0E5_ReKi
+#ifdef OPENFAST_TRIM_DT_NORM
+      ! Reference discrete step for the trim integral [s].  Upstream accumulates the
+      ! speed error once per step, so the effective integral gain carries 1/DT; with
+      ! OPENFAST_TRIM_DT_NORM the accumulation is scaled by DT/TrimDTRef, which makes
+      ! the trim trajectory independent of the case DT while leaving the proportional
+      ! term (speedErr*1000) untouched.  At DT=TrimDTRef the behaviour is bit-identical
+      ! to upstream; TrimDTRef is the canonical step of the dual-rotor harnesses.
+      real(DbKi), PARAMETER                          :: TrimDTRef = 0.00625_DbKi
+#endif
 
          ! Initialize ErrStat
 
@@ -2216,11 +2239,44 @@ SUBROUTINE SrvD_UpdateDiscState( t, u, p, x, xd, z, OtherState, m, ErrStat, ErrM
       select case (p%TrimCase)
       case (TrimCase_yaw)
          speedErr = (u%RotSpeed - p%RotSpeedRef) * sign(p%TrimGain, p%YawNeut + xd%CtrlOffset)
+         ! Integral accumulates per discrete step (upstream trim-solver semantics;
+         ! NOT a continuous PI: no DT factor, TrimGain carries the step-scaled gain).
          xd%CtrlIntegral = xd%CtrlIntegral + speedErr
          xd%CtrlOffset = xd%CtrlIntegral + speedErr * 100.0_ReKi
       case (TrimCase_torque, TrimCase_pitch)
          speedErr = (u%RotSpeed - p%RotSpeedRef) * p%TrimGain
-         xd%CtrlIntegral = xd%CtrlIntegral + speedErr
+         ! Integral accumulates per discrete step (upstream trim-solver semantics;
+         ! NOT a continuous PI: no DT factor, TrimGain carries the step-scaled gain).
+#ifdef OPENFAST_TRIM_DT_NORM
+         ! Dimension-normalized variant: scale by DT/TrimDTRef so the integral gain is
+         ! per unit time and the trim no longer depends on the case DT.  See TrimDTRef.
+         intgNew = xd%CtrlIntegral + speedErr * real(p%DT/TrimDTRef, ReKi)
+#else
+         intgNew = xd%CtrlIntegral + speedErr
+#endif
+         if (p%TrimCase == TrimCase_torque) then
+            ! Conditional-integration anti-windup: clamp and stop accumulating when
+            ! the torque integral saturates at the wide guard limit.
+            ! The guard defaults to IntgLimit and can be overridden at runtime with
+            ! OPENFAST_TRIM_INTG_LIMIT (positive, HSS N-m) -- an environment knob
+            ! instead of a new input-file field, so every existing ServoDyn/FAST
+            ! input file stays valid and default runs are byte-identical.
+            if (IntgLimitEff < 0.0_ReKi) then
+               IntgLimitEff = IntgLimit
+               call get_environment_variable('OPENFAST_TRIM_INTG_LIMIT', envBuf, envLen, envStat)
+               if (envStat == 0 .and. envLen > 0) then
+                  read(envBuf, *, iostat=rdStat) envVal
+                  if (rdStat == 0 .and. envVal > 0.0_ReKi) then
+                     IntgLimitEff = envVal
+                     call WrScr('  Trim integral guard overridden by OPENFAST_TRIM_INTG_LIMIT = '//trim(envBuf)//' N-m')
+                  else
+                     call WrScr('  WARNING: OPENFAST_TRIM_INTG_LIMIT ignored (needs a positive number); using 1.0E5 N-m.')
+                  end if
+               end if
+            end if
+            intgNew = min( max(intgNew, -IntgLimitEff), IntgLimitEff )
+         end if
+         xd%CtrlIntegral = intgNew
          xd%CtrlOffset = xd%CtrlIntegral + speedErr * 1000.0_ReKi
 !     case default
 !        xd%CtrlOffset = 0.0_ReKi ! same as initialized value

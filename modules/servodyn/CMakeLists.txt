@@ -76,3 +76,11 @@ if (BUILD_OPENFAST_SIMULINK_API)
   )
 
 endif()
+# Opt-in dimension normalization of the CalcSteady trim integral (#223 ②).
+# OFF (default) keeps upstream per-step accumulation, so existing baselines are
+# untouched.  ON scales the integral by DT/TrimDTRef (0.00625 s), making the trim
+# trajectory independent of the case DT; the proportional term is unchanged.
+option(OPENFAST_TRIM_DT_NORM "Normalize the CalcSteady trim integral by DT/TrimDTRef" OFF)
+if(OPENFAST_TRIM_DT_NORM)
+  target_compile_definitions(servodynlib PUBLIC OPENFAST_TRIM_DT_NORM)
+endif()
