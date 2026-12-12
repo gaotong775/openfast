@@ -67,7 +67,8 @@ param	^	-	INTEGER	Module_SED 	-	21	-	"Simplified-ElastoDyn" -
 param	^	-	INTEGER	Module_SlD	-	22	-	"SoilDyn"	-
 param	^	-	INTEGER	NumModules	-	22	-	"The number of modules available in FAST"	-
 # Other Constants
-param	^	-	INTEGER	MaxBladesBD	-	8	-	"Allocated capacity for BD blade file list per rotor (A3 envelope 1..8)"	-
+param	^	-	INTEGER	MaxBladesBD	-	8	-	"Allocated capacity for the BD blade file list per rotor (A3 envelope 1..8); per-instance mapping follows RotNumBld(iR)"	-
+param	^	-	INTEGER	MaxBladesBD_Legacy	-	3	-	"Number of BD blade-file entries enumerated in the legacy primary file (backward compatibility; a per-rotor dynamic list driven by RotNumBld arrives with the B7 RotorConfig)"	-
 param	^	-	INTEGER	IceD_MaxLegs	-	4	-	"because I don't know how many legs there are before calling IceD_Init and I don't want to copy the data because of sibling mesh issues, I'm going to allocate IceD based on this number"	-
 # Constants for steady-state solve (indices for output channels)
 param	^	-	INTEGER	SS_Indx_Pitch	-	1	-	"pitch"	-
@@ -120,6 +121,12 @@ typedef	^	FAST_ParameterType	IntKi	KMax	-	-	-	"Maximum number of input-output-so
 typedef	^	FAST_ParameterType	IntKi	numIceLegs	-	-	-	"number of suport-structure legs in contact with ice (IceDyn coupling)"	-
 typedef	^	FAST_ParameterType	IntKi	RotNumBld	:	-	-	"number of blades in each rotor"	-
 typedef	^	FAST_ParameterType	logical	MirrorRotor	:	-	-	"Array of flags indicating if rotor rotation should be mirrored (true=mirror)"	-
+typedef	^	FAST_ParameterType	IntKi	RotDirAry	{:}	-	-	"per-rotor direction sign s ∈ {+1,-1} (A3: +1 right-hand about e_shaft); derived from MirrorRotor"	-
+typedef	^	FAST_ParameterType	ReKi	RotAzimInit	{:}	-	-	"per-rotor initial azimuth for blade 1"	rad
+typedef	^	FAST_ParameterType	ReKi	RotorRefPos	{:}{:}	-	-	"per-rotor reference position (3,NRotors)"	m
+typedef	^	FAST_ParameterType	IntKi	SpinDirAry	{:}	-	-	"explicit per-rotor direction s ∈ {+1,-1}; 0 sentinel = derive from MirrorRotor"	-
+typedef	^	FAST_ParameterType	ReKi	RotSpeedMagAry	{:}	-	-	"per-rotor speed magnitude |Ω|; 0 sentinel = use ED subfile"	rad/s
+typedef	^	FAST_ParameterType	ReKi	RotorRefDCM	{:}{:}{:}	-	-	"per-rotor hub orientation DCM, column-stored (3,3,NRotors)"	-
 typedef	^	FAST_ParameterType	IntKi	NumBD	-	-	-	"number of BeamDyn instances"	-
 typedef	^	FAST_ParameterType	IntKi	BDRotMap	:	-	-	"array mapping BeamDyn instance to rotor number"	-
 typedef	^	FAST_ParameterType	IntKi	BDBldMap	:	-	-	"array mapping BeamDyn instance to blade number"	-
@@ -234,7 +241,7 @@ typedef	^	FAST_ParameterType	R8Ki	tolerSquared	-	-	-	"Convergence tolerance for 
 typedef	^	FAST_ParameterType	IntKi	NumSSCases	-	-	-	"Number of cases for steady-state solver generation [>0]"	"(-)"
 typedef	^	FAST_ParameterType	IntKi	WindSpeedOrTSR	-	-	-	"Choice of swept parameter (switch) { 1:wind speed; 2: TSR }"	"(-)"
 typedef	^	FAST_ParameterType	ReKi	RotSpeedInit	-	-	-	"Initial rotor speed magnitude for steady-state solve [>=0]"	"(rad/s)"
-typedef	^	FAST_ParameterType	IntKi	RotDir	-	-	-	"Reserved rotor direction sign s (+1 right-hand about e_shaft; -1 reverse)"	"-"
+typedef	^	FAST_ParameterType	IntKi	RotDir	-	1	-	"Reserved rotor direction sign s ∈ {+1,-1} (A3 convention: +1 right-hand about e_shaft); +1 default. Explicit input parsing and kinematic application land in C6/F5"	"-"
 typedef	^	FAST_ParameterType	ReKi	RotSpeed	{:}	-	-	"List of rotor speed magnitudes for steady-state solve [>=0]"	"(rad/s)"
 typedef	^	FAST_ParameterType	ReKi	WS_TSR	{:}	-	-	"List of WindSpeed or TSRs (depending on WindSpeedOrTSR setting) for aeromap generation"	"(m/s or -)"
 typedef	^	FAST_ParameterType	ReKi	Pitch	{:}	-	-	"List of pitch angles for aeromap generation"	"(rad)"
@@ -517,8 +524,8 @@ typedef	FAST	FAST_ExternInputType	ReKi	GenTrq	-	-	-	"generator torque input from
 typedef	^	FAST_ExternInputType	ReKi	ElecPwr	-	-	-	"electric power input from Simulink/Labview"
 typedef	^	FAST_ExternInputType	ReKi	YawPosCom	-	-	2pi	"yaw position command from Simulink/Labview"
 typedef	^	FAST_ExternInputType	ReKi	YawRateCom	-	-	-	"yaw rate command from Simulink/Labview"
-typedef	^	FAST_ExternInputType	ReKi	BlPitchCom	8	-	2pi	"blade pitch commands from Simulink/Labview"	"rad"
-typedef	^	FAST_ExternInputType	ReKi	BlAirfoilCom	8	-	-	"blade airfoil commands from Simulink/Labview"	"-"
+typedef	^	FAST_ExternInputType	ReKi	BlPitchCom	8	-	2pi	"blade pitch commands from Simulink/Labview (F4 envelope 8, match FAST_Library.h MAXIMUM_BLADES)"	rad
+typedef	^	FAST_ExternInputType	ReKi	BlAirfoilCom	8	-	-	"blade airfoil commands from Simulink/Labview (F4 envelope 8, match FAST_Library.h MAXIMUM_AFCTRL)"	-
 typedef	^	FAST_ExternInputType	ReKi	HSSBrFrac	-	-	-	"Fraction of full braking torque: 0 (off) <= HSSBrFrac <= 1 (full) from Simulink or LabVIEW"
 typedef	^	FAST_ExternInputType	ReKi	CableDeltaL	{20}	-	-	"Cable control DeltaL"	m
 typedef	^	FAST_ExternInputType	ReKi	CableDeltaLdot	{20}	-	-	"Cable control DeltaLdot"	m/s

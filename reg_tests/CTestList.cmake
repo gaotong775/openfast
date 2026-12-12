@@ -603,3 +603,20 @@ if(OPENFAST_USE_SUPERLU)
     LABELS "openfast;sparse;linear"
     TIMEOUT 900)
 endif()
+
+#===============================================================================
+# Generated-types sync check (#223 2-b, registry 收口)
+#   Only registered when the registry tool is built (-DGENERATE_TYPES=ON).  It
+#   regenerates ServoDyn/FAST types from the registry and requires the checked-in
+#   *_Types.f90 to be byte-identical; the dual-rotor deltas live in the registry.
+#===============================================================================
+if(GENERATE_TYPES)
+  add_test(NAME "openfast_generated_types_verify"
+    COMMAND bash "${CMAKE_CURRENT_LIST_DIR}/verify_generated_types.sh"
+            "$<TARGET_FILE:openfast_registry>"
+            "${CMAKE_SOURCE_DIR}"
+            "${CTEST_BINARY_DIR}/generated_types_check")
+  set_tests_properties("openfast_generated_types_verify" PROPERTIES
+    LABELS "openfast;codegen"
+    TIMEOUT 300)
+endif()

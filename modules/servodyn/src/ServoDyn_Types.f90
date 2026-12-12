@@ -34,10 +34,8 @@ MODULE ServoDyn_Types
 USE StrucCtrl_Types
 USE NWTC_Library
 IMPLICIT NONE
-   ! A3 envelope: capacity for per-blade fixed storage arrays in ServoDyn (1..8). Legacy input
-   ! parsing still reads the first MaxBlSrvDLeg slots; see ServoDyn_IO.f90.
-   INTEGER(IntKi), PUBLIC, PARAMETER :: MaxBlSrvD      = 8_IntKi
-   INTEGER(IntKi), PUBLIC, PARAMETER :: MaxBlSrvDLeg   = 3_IntKi
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: MaxBlSrvD                        = 8      ! A3 envelope: capacity for per-blade fixed storage arrays in ServoDyn (1..8). Legacy input parsing still reads the first MaxBlSrvDLeg slots; see ServoDyn_IO.f90. [-]
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: MaxBlSrvDLeg                     = 3      ! A3 legacy blade count: number of blade slots enumerated from the legacy primary input file (backward compatibility) [-]
 ! =========  SrvD_InitInputType  =======
   TYPE, PUBLIC :: SrvD_InitInputType
     CHARACTER(1024)  :: InputFile      !< Name of the input file [-]
@@ -65,9 +63,9 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: TrimCase = 0_IntKi      !< Controller parameter to be trimmed {1:yaw; 2:torque; 3:pitch} [used only if CalcSteady=True] [-]
     REAL(ReKi)  :: TrimGain = 0.0_ReKi      !< Proportional gain for the rotational speed error (>0) [used only if TrimCase>0] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
     REAL(ReKi)  :: TrimKp = 0.0_ReKi      !< Optional explicit proportional gain of the trim PI controller (>0); if <=0 the legacy mapping Kp=1000*TrimGain is used [used only if TrimCase>0] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
-    REAL(ReKi)  :: RotSpeedRef = 0.0_ReKi      !< Reference rotor speed [rad/s]
     REAL(ReKi)  :: TrimKi = 0.0_ReKi      !< Optional explicit integral gain of the trim PI controller (>0, per second); if <=0 the legacy mapping Ki=160*TrimGain is used [used only if TrimCase>0] [rad/(rad/s)/s for yaw or pitch; Nm/(rad/s)/s for torque]
-    INTEGER(IntKi)  :: RotDir = 1_IntKi        !< Rotation direction sign of this rotor (+1/-1), from glue RotDirAry [-]
+    INTEGER(IntKi)  :: RotDir = 1      !< Rotation direction sign of this rotor (+1/-1), from glue RotDirAry [-]
+    REAL(ReKi)  :: RotSpeedRef = 0.0_ReKi      !< Reference rotor speed [rad/s]
     REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE  :: BladeRootRefPos      !< X-Y-Z reference position of each blade root (3 x NumBlades) [m]
     REAL(R8Ki) , DIMENSION(:,:), ALLOCATABLE  :: BladeRootTransDisp      !< X-Y-Z translation from reference position at init of each blade root (3 x NumBlades) [m]
     REAL(R8Ki) , DIMENSION(:,:,:), ALLOCATABLE  :: BladeRootOrient      !< DCM reference orientation of blade roots (3x3 x NumBlades) [-]
@@ -447,9 +445,9 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: TrimCase = 0_IntKi      !< Controller parameter to be trimmed {1:yaw; 2:torque; 3:pitch} [used only if CalcSteady=True] [-]
     REAL(ReKi)  :: TrimGain = 0.0_ReKi      !< Proportional gain for the rotational speed error (>0) [used only if TrimCase>0] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
     REAL(ReKi)  :: TrimKp = 0.0_ReKi      !< Optional explicit proportional gain of the trim PI controller (>0); if <=0 the legacy mapping Kp=1000*TrimGain is used [used only if TrimCase>0] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
-    REAL(ReKi)  :: RotSpeedRef = 0.0_ReKi      !< Reference rotor speed [rad/s]
     REAL(ReKi)  :: TrimKi = 0.0_ReKi      !< Optional explicit integral gain of the trim PI controller (>0, per second); if <=0 the legacy mapping Ki=160*TrimGain is used [used only if TrimCase>0] [rad/(rad/s)/s for yaw or pitch; Nm/(rad/s)/s for torque]
-    INTEGER(IntKi)  :: RotDir = 1_IntKi        !< Rotation direction sign of this rotor (+1/-1), authoritative direction for the dual-rotor VS controller [-]
+    INTEGER(IntKi)  :: RotDir = 1      !< Rotation direction sign of this rotor (+1/-1), authoritative direction for the dual-rotor VS controller [-]
+    REAL(ReKi)  :: RotSpeedRef = 0.0_ReKi      !< Reference rotor speed [rad/s]
     TYPE(StC_ParameterType) , DIMENSION(:), ALLOCATABLE  :: BStC      !< StC module parameters - blade [-]
     TYPE(StC_ParameterType) , DIMENSION(:), ALLOCATABLE  :: NStC      !< StC module parameters - nacelle [-]
     TYPE(StC_ParameterType) , DIMENSION(:), ALLOCATABLE  :: TStC      !< StC module parameters - tower [-]
@@ -485,11 +483,11 @@ IMPLICIT NONE
     REAL(ReKi)  :: TwrAccel = 0.0_ReKi      !< Tower acceleration for tower feedback control (user routine only) [m/s^2]
     REAL(ReKi)  :: YawErr = 0.0_ReKi      !< Yaw error [radians]
     REAL(ReKi)  :: WindDir = 0.0_ReKi      !< Wind direction [radians]
-    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: RootMyc = 0.0_ReKi      !< Out-of-plane moment (i.e., the moment caused by out-of-plane forces) at the blade root for each of the blades (max 3) [N-m]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: RootMyc = 0.0_ReKi      !< Out-of-plane moment (i.e., the moment caused by out-of-plane forces) at the blade root for each of the blades (envelope 1..8) [N-m]
     REAL(ReKi)  :: YawBrTAxp = 0.0_ReKi      !< Tower-top / yaw bearing fore-aft (translational) acceleration (absolute) [m/s^2]
     REAL(ReKi)  :: YawBrTAyp = 0.0_ReKi      !< Tower-top / yaw bearing side-to-side (translational) acceleration (absolute) [m/s^2]
     REAL(ReKi)  :: LSSTipPxa = 0.0_ReKi      !< Rotor azimuth angle (position) [radians]
-    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: RootMxc = 0.0_ReKi      !< In-plane moment (i.e., the moment caused by in-plane forces) at the blade root [N-m]
+    REAL(ReKi) , DIMENSION(1:MaxBlSrvD)  :: RootMxc = 0.0_ReKi      !< In-plane moment (i.e., the moment caused by in-plane forces) at the blade root (envelope 1..8) [N-m]
     REAL(ReKi)  :: LSSTipMxa = 0.0_ReKi      !< Rotating low-speed shaft bending moment at the shaft tip (teeter pin for 2-blader, apex of rotation for 3-blader) [N-m]
     REAL(ReKi)  :: LSSTipMya = 0.0_ReKi      !< Rotating low-speed shaft bending moment at the shaft tip (teeter pin for 2-blader, apex of rotation for 3-blader) [N-m]
     REAL(ReKi)  :: LSSTipMza = 0.0_ReKi      !< Rotating low-speed shaft bending moment at the shaft tip (teeter pin for 2-blader, apex of rotation for 3-blader) [N-m]
@@ -659,7 +657,6 @@ subroutine SrvD_CopyInitInput(SrcInitInputData, DstInitInputData, CtrlCode, ErrS
    DstInitInputData%Linearize = SrcInitInputData%Linearize
    DstInitInputData%TightED = SrcInitInputData%TightED
    DstInitInputData%NumBl = SrcInitInputData%NumBl
-   DstInitInputData%RotDir = SrcInitInputData%RotDir
    DstInitInputData%RootName = SrcInitInputData%RootName
    if (allocated(SrcInitInputData%BlPitchInit)) then
       LB(1:1) = lbound(SrcInitInputData%BlPitchInit)
@@ -692,8 +689,9 @@ subroutine SrvD_CopyInitInput(SrcInitInputData, DstInitInputData, CtrlCode, ErrS
    DstInitInputData%TrimCase = SrcInitInputData%TrimCase
    DstInitInputData%TrimGain = SrcInitInputData%TrimGain
    DstInitInputData%TrimKp = SrcInitInputData%TrimKp
-   DstInitInputData%RotSpeedRef = SrcInitInputData%RotSpeedRef
    DstInitInputData%TrimKi = SrcInitInputData%TrimKi
+   DstInitInputData%RotDir = SrcInitInputData%RotDir
+   DstInitInputData%RotSpeedRef = SrcInitInputData%RotSpeedRef
    if (allocated(SrcInitInputData%BladeRootRefPos)) then
       LB(1:2) = lbound(SrcInitInputData%BladeRootRefPos)
       UB(1:2) = ubound(SrcInitInputData%BladeRootRefPos)
@@ -826,8 +824,9 @@ subroutine SrvD_PackInitInput(RF, Indata)
    call RegPack(RF, InData%TrimCase)
    call RegPack(RF, InData%TrimGain)
    call RegPack(RF, InData%TrimKp)
-   call RegPack(RF, InData%RotSpeedRef)
    call RegPack(RF, InData%TrimKi)
+   call RegPack(RF, InData%RotDir)
+   call RegPack(RF, InData%RotSpeedRef)
    call RegPackAlloc(RF, InData%BladeRootRefPos)
    call RegPackAlloc(RF, InData%BladeRootTransDisp)
    call RegPackAlloc(RF, InData%BladeRootOrient)
@@ -876,8 +875,9 @@ subroutine SrvD_UnPackInitInput(RF, OutData)
    call RegUnpack(RF, OutData%TrimCase); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimGain); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimKp); if (RegCheckErr(RF, RoutineName)) return
-   call RegUnpack(RF, OutData%RotSpeedRef); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimKi); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%RotDir); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%RotSpeedRef); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BladeRootRefPos); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BladeRootTransDisp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%BladeRootOrient); if (RegCheckErr(RF, RoutineName)) return
@@ -3885,7 +3885,6 @@ subroutine SrvD_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%HSSBrMode = SrcParamData%HSSBrMode
    DstParamData%PCMode = SrcParamData%PCMode
    DstParamData%VSContrl = SrcParamData%VSContrl
-   DstParamData%RotDir = SrcParamData%RotDir
    DstParamData%YCMode = SrcParamData%YCMode
    DstParamData%GenTiStp = SrcParamData%GenTiStp
    DstParamData%GenTiStr = SrcParamData%GenTiStr
@@ -3989,8 +3988,9 @@ subroutine SrvD_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%TrimCase = SrcParamData%TrimCase
    DstParamData%TrimGain = SrcParamData%TrimGain
    DstParamData%TrimKp = SrcParamData%TrimKp
-   DstParamData%RotSpeedRef = SrcParamData%RotSpeedRef
    DstParamData%TrimKi = SrcParamData%TrimKi
+   DstParamData%RotDir = SrcParamData%RotDir
+   DstParamData%RotSpeedRef = SrcParamData%RotSpeedRef
    if (allocated(SrcParamData%BStC)) then
       LB(1:1) = lbound(SrcParamData%BStC)
       UB(1:1) = ubound(SrcParamData%BStC)
@@ -4271,8 +4271,9 @@ subroutine SrvD_PackParam(RF, Indata)
    call RegPack(RF, InData%TrimCase)
    call RegPack(RF, InData%TrimGain)
    call RegPack(RF, InData%TrimKp)
-   call RegPack(RF, InData%RotSpeedRef)
    call RegPack(RF, InData%TrimKi)
+   call RegPack(RF, InData%RotDir)
+   call RegPack(RF, InData%RotSpeedRef)
    call RegPack(RF, allocated(InData%BStC))
    if (allocated(InData%BStC)) then
       call RegPackBounds(RF, 1, lbound(InData%BStC), ubound(InData%BStC))
@@ -4434,8 +4435,9 @@ subroutine SrvD_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%TrimCase); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimGain); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimKp); if (RegCheckErr(RF, RoutineName)) return
-   call RegUnpack(RF, OutData%RotSpeedRef); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimKi); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%RotDir); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%RotSpeedRef); if (RegCheckErr(RF, RoutineName)) return
    if (allocated(OutData%BStC)) deallocate(OutData%BStC)
    call RegUnpack(RF, IsAllocAssoc); if (RegCheckErr(RF, RoutineName)) return
    if (IsAllocAssoc) then

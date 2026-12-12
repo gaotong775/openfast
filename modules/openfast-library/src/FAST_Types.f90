@@ -81,7 +81,7 @@ IMPLICIT NONE
     INTEGER(IntKi), PUBLIC, PARAMETER  :: Module_SlD                       = 22      ! SoilDyn [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: NumModules                       = 22      ! The number of modules available in FAST [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: MaxBladesBD                      = 8      ! Allocated capacity for the BD blade file list per rotor (A3 envelope 1..8); per-instance mapping follows RotNumBld(iR) [-]
-    INTEGER(IntKi), PUBLIC, PARAMETER  :: MaxBladesBD_Legacy              = 3      ! Number of BD blade-file entries enumerated in the legacy primary file (backward compatibility; a per-rotor dynamic list driven by RotNumBld arrives with the B7 RotorConfig) [-]
+    INTEGER(IntKi), PUBLIC, PARAMETER  :: MaxBladesBD_Legacy               = 3      ! Number of BD blade-file entries enumerated in the legacy primary file (backward compatibility; a per-rotor dynamic list driven by RotNumBld arrives with the B7 RotorConfig) [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: IceD_MaxLegs                     = 4      ! because I don't know how many legs there are before calling IceD_Init and I don't want to copy the data because of sibling mesh issues, I'm going to allocate IceD based on this number [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: SS_Indx_Pitch                    = 1      ! pitch [-]
     INTEGER(IntKi), PUBLIC, PARAMETER  :: SS_Indx_TSR                      = 2      ! TSR [-]
@@ -138,16 +138,12 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: numIceLegs = 0_IntKi      !< number of suport-structure legs in contact with ice (IceDyn coupling) [-]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: RotNumBld      !< number of blades in each rotor [-]
     LOGICAL , DIMENSION(:), ALLOCATABLE  :: MirrorRotor      !< Array of flags indicating if rotor rotation should be mirrored (true=mirror) [-]
-    ! B7 RotorConfig skeleton: per-rotor configuration slots (direction sign, initial azimuth, reference pose).
-    ! File attachment (EDFile/BDBldFile/ServoFile) and blade count (RotNumBld) already follow NRotors;
-    ! explicit main-file override of azimuth/pose and module-side dispatch land with F3/F5.
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: RotDirAry      !< per-rotor direction sign s ∈ {+1,-1} (A3: +1 right-hand about e_shaft); derived from MirrorRotor [-]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE       :: RotAzimInit    !< per-rotor initial azimuth for blade 1 [rad]
-    REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE     :: RotorRefPos    !< per-rotor reference position (3,NRotors) [m]
-    ! F59 explicit rotor block: glue-provided overrides (sentinel = fall back to MirrorRotor / subfile).
-    INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: SpinDirAry     !< explicit per-rotor direction s ∈ {+1,-1}; 0 sentinel = derive from MirrorRotor [-]
-    REAL(ReKi) , DIMENSION(:), ALLOCATABLE       :: RotSpeedMagAry !< per-rotor speed magnitude |Ω| [rad/s]; 0 sentinel = use ED subfile [-]
-    REAL(ReKi) , DIMENSION(:,:,:), ALLOCATABLE  :: RotorRefDCM    !< per-rotor hub orientation DCM, column-stored (3,3,NRotors) [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: RotAzimInit      !< per-rotor initial azimuth for blade 1 [rad]
+    REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE  :: RotorRefPos      !< per-rotor reference position (3,NRotors) [m]
+    INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: SpinDirAry      !< explicit per-rotor direction s ∈ {+1,-1}; 0 sentinel = derive from MirrorRotor [-]
+    REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: RotSpeedMagAry      !< per-rotor speed magnitude |Ω|; 0 sentinel = use ED subfile [rad/s]
+    REAL(ReKi) , DIMENSION(:,:,:), ALLOCATABLE  :: RotorRefDCM      !< per-rotor hub orientation DCM, column-stored (3,3,NRotors) [-]
     INTEGER(IntKi)  :: NumBD = 0_IntKi      !< number of BeamDyn instances [-]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: BDRotMap      !< array mapping BeamDyn instance to rotor number [-]
     INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: BDBldMap      !< array mapping BeamDyn instance to blade number [-]
@@ -229,8 +225,8 @@ IMPLICIT NONE
     REAL(ReKi)  :: TrimTol = 0.0_ReKi      !< Tolerance for the rotational speed convergence (>0) [unused if Linearize=False; used only if CalcSteady=True] [-]
     REAL(ReKi)  :: TrimGain = 0.0_ReKi      !< Proportional gain for the rotational speed error (>0) [unused if Linearize=False; used only if CalcSteady=True] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
     REAL(ReKi)  :: TrimKp = 0.0_ReKi      !< Optional explicit proportional gain of the trim PI controller (>0); if <=0 the legacy mapping Kp=1000*TrimGain is used [unused if Linearize=False; used only if CalcSteady=True] [rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque]
-    REAL(ReKi)  :: Twr_Kdmp = 0.0_ReKi      !< Damping factor for the tower [unused if Linearize=False; used only if CalcSteady=True] [N/(m/s)]
     REAL(ReKi)  :: TrimKi = 0.0_ReKi      !< Optional explicit integral gain of the trim PI controller (>0, per second); if <=0 the legacy mapping Ki=160*TrimGain is used [unused if Linearize=False; used only if CalcSteady=True] [rad/(rad/s)/s for yaw or pitch; Nm/(rad/s)/s for torque]
+    REAL(ReKi)  :: Twr_Kdmp = 0.0_ReKi      !< Damping factor for the tower [unused if Linearize=False; used only if CalcSteady=True] [N/(m/s)]
     REAL(ReKi)  :: Bld_Kdmp = 0.0_ReKi      !< Damping factor for the blades [unused if Linearize=False; used only if CalcSteady=True] [N/(m/s)]
     INTEGER(IntKi)  :: NLinTimes = 0_IntKi      !< Number of LinTimes, or equally-spaced azimuth steps in periodic linearized model (>0)[unused if Linearize=False] [-]
     REAL(DbKi)  :: AzimDelta = 0.0_R8Ki      !< difference between two consecutive azimuth positions in CalcSteady algorithm [rad]
@@ -248,7 +244,7 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: NumSSCases = 0_IntKi      !< Number of cases for steady-state solver generation [>0] [(-)]
     INTEGER(IntKi)  :: WindSpeedOrTSR = 0_IntKi      !< Choice of swept parameter (switch) { 1:wind speed; 2: TSR } [(-)]
     REAL(ReKi)  :: RotSpeedInit = 0.0_ReKi      !< Initial rotor speed magnitude for steady-state solve [>=0] [(rad/s)]
-    INTEGER(IntKi)  :: RotDir = 1_IntKi         !< Reserved rotor direction sign s ∈ {+1,-1} (A3 convention: +1 right-hand about e_shaft); +1 default. Explicit input parsing and kinematic application land in C6/F5 [-]
+    INTEGER(IntKi)  :: RotDir = 1      !< Reserved rotor direction sign s ∈ {+1,-1} (A3 convention: +1 right-hand about e_shaft); +1 default. Explicit input parsing and kinematic application land in C6/F5 [-]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: RotSpeed      !< List of rotor speed magnitudes for steady-state solve [>=0] [(rad/s)]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: WS_TSR      !< List of WindSpeed or TSRs (depending on WindSpeedOrTSR setting) for aeromap generation [(m/s or -)]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: Pitch      !< List of pitch angles for aeromap generation [(rad)]
@@ -568,8 +564,8 @@ IMPLICIT NONE
     REAL(ReKi)  :: ElecPwr = 0.0_ReKi      !< electric power input from Simulink/Labview [-]
     REAL(ReKi)  :: YawPosCom = 0.0_ReKi      !< yaw position command from Simulink/Labview [-]
     REAL(ReKi)  :: YawRateCom = 0.0_ReKi      !< yaw rate command from Simulink/Labview [-]
-    REAL(ReKi) , DIMENSION(1:8)  :: BlPitchCom = 0.0_ReKi      !< blade pitch commands from Simulink/Labview [rad] (F4 envelope 8, match FAST_Library.h MAXIMUM_BLADES)
-    REAL(ReKi) , DIMENSION(1:8)  :: BlAirfoilCom = 0.0_ReKi      !< blade airfoil commands from Simulink/Labview [-] (F4 envelope 8, match FAST_Library.h MAXIMUM_AFCTRL)
+    REAL(ReKi) , DIMENSION(1:8)  :: BlPitchCom = 0.0_ReKi      !< blade pitch commands from Simulink/Labview (F4 envelope 8, match FAST_Library.h MAXIMUM_BLADES) [rad]
+    REAL(ReKi) , DIMENSION(1:8)  :: BlAirfoilCom = 0.0_ReKi      !< blade airfoil commands from Simulink/Labview (F4 envelope 8, match FAST_Library.h MAXIMUM_AFCTRL) [-]
     REAL(ReKi)  :: HSSBrFrac = 0.0_ReKi      !< Fraction of full braking torque: 0 (off) <= HSSBrFrac <= 1 (full) from Simulink or LabVIEW [-]
     REAL(ReKi) , DIMENSION(1:20)  :: CableDeltaL = 0.0_ReKi      !< Cable control DeltaL [m]
     REAL(ReKi) , DIMENSION(1:20)  :: CableDeltaLdot = 0.0_ReKi      !< Cable control DeltaLdot [m/s]
@@ -1356,8 +1352,8 @@ subroutine FAST_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%TrimTol = SrcParamData%TrimTol
    DstParamData%TrimGain = SrcParamData%TrimGain
    DstParamData%TrimKp = SrcParamData%TrimKp
-   DstParamData%Twr_Kdmp = SrcParamData%Twr_Kdmp
    DstParamData%TrimKi = SrcParamData%TrimKi
+   DstParamData%Twr_Kdmp = SrcParamData%Twr_Kdmp
    DstParamData%Bld_Kdmp = SrcParamData%Bld_Kdmp
    DstParamData%NLinTimes = SrcParamData%NLinTimes
    DstParamData%AzimDelta = SrcParamData%AzimDelta
@@ -1577,8 +1573,8 @@ subroutine FAST_PackParam(RF, Indata)
    call RegPack(RF, InData%TrimTol)
    call RegPack(RF, InData%TrimGain)
    call RegPack(RF, InData%TrimKp)
-   call RegPack(RF, InData%Twr_Kdmp)
    call RegPack(RF, InData%TrimKi)
+   call RegPack(RF, InData%Twr_Kdmp)
    call RegPack(RF, InData%Bld_Kdmp)
    call RegPack(RF, InData%NLinTimes)
    call RegPack(RF, InData%AzimDelta)
@@ -1608,7 +1604,7 @@ subroutine FAST_UnPackParam(RF, OutData)
    type(RegFile), intent(inout)    :: RF
    type(FAST_ParameterType), intent(inout) :: OutData
    character(*), parameter            :: RoutineName = 'FAST_UnPackParam'
-   integer(B4Ki)   :: LB(2), UB(2)
+   integer(B4Ki)   :: LB(3), UB(3)
    integer(IntKi)  :: stat
    logical         :: IsAllocAssoc
    if (RF%ErrStat /= ErrID_None) return
@@ -1708,8 +1704,8 @@ subroutine FAST_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%TrimTol); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimGain); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimKp); if (RegCheckErr(RF, RoutineName)) return
-   call RegUnpack(RF, OutData%Twr_Kdmp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%TrimKi); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%Twr_Kdmp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%Bld_Kdmp); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%NLinTimes); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%AzimDelta); if (RegCheckErr(RF, RoutineName)) return
