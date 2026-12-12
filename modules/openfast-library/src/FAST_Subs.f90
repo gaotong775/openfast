@@ -48,6 +48,7 @@ MODULE FAST_Subs
    use SoilDyn, only: SlD_Init
    use SubDyn, only: SD_Init
    use ServoDyn, only: SrvD_Init, &
+                       SrvD_SetTrimGains, &
                        Cmpl4SFun, &
                        Cmpl4LV, &
                        TrimCase_none, &
@@ -3377,6 +3378,35 @@ SUBROUTINE FAST_ReadPrimaryFile( InputFile, p, m_FAST, OverrideAbortErrLev, ErrS
       ! TrimGain - Proportional gain for the rotational speed error (>0) [used only if CalcSteady=True] (rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque)
    CALL ReadVar( UnIn, InputFile, p%TrimGain, "TrimGain", "Proportional gain for the rotational speed error (>0) (rad/(rad/s) for yaw or pitch; Nm/(rad/s) for torque)", ErrStat2, ErrMsg2, UnEc)
    if (Failed()) return
+
+      ! TrimKp / TrimKi - optional explicit trim gains (#223 stage 2).  Two numeric-only
+      ! lines may follow TrimGain; files without them (every existing input) keep the
+      ! legacy single-knob mapping, so this stays backward compatible without touching
+      ! the generated FAST/ServoDyn types.  Gains are handed straight to ServoDyn.
+      ! Precedence: these lines > OPENFAST_TRIM_KP/KI environment > legacy mapping.
+   block
+      character(1024) :: TrimGainLine
+      real(ReKi)      :: TrimKpIn
+      real(ReKi)      :: TrimKiIn
+      integer(IntKi)  :: TrimGainIOS
+      read(UnIn,'(A)',iostat=TrimGainIOS) TrimGainLine
+      if (TrimGainIOS == 0) then
+         read(TrimGainLine,*,iostat=TrimGainIOS) TrimKpIn, TrimKiIn
+         if (TrimGainIOS == 0) then
+            ! Two numbers on the line -> the optional trim-gain line is present.  Zero or
+            ! negative values mean "keep the legacy mapping", not a parse fallback.
+            if (TrimKpIn > 0.0_ReKi .and. TrimKiIn > 0.0_ReKi) then
+               call SrvD_SetTrimGains(TrimKpIn, TrimKiIn)
+               call WrScr('  Trim gains from the FAST input file: Kp='//trim(num2lstr(TrimKpIn))//' Ki='//trim(num2lstr(TrimKiIn))//' 1/s')
+            else
+               call WrScr('  Trim gains in the FAST input file ignored (Kp and Ki must both be > 0); using the legacy mapping.')
+            end if
+         else
+            ! Not a numeric pair -> the line belongs to the next field; give it back.
+            backspace(UnIn)
+         end if
+      end if
+   end block
 
       ! Twr_Kdmp - Damping factor for the tower [used only if CalcSteady=True] (N/(m/s))
    CALL ReadVar( UnIn, InputFile, p%Twr_Kdmp, "Twr_Kdmp", "Damping factor for the tower (N/(m/s))", ErrStat2, ErrMsg2, UnEc)
