@@ -28,7 +28,40 @@ use FAST_Types
 use FAST_Funcs
 use FAST_Mapping
 
+#ifdef OPENFAST_USE_SUPERLU
+use, intrinsic :: iso_c_binding, only: c_int_glue => c_int, c_double_glue => c_double
+#endif
+
 implicit none
+
+#ifdef OPENFAST_USE_SUPERLU
+   interface
+      !> Sparse LU solve of a CSC matrix against up to two dense RHS blocks (SuperLU simple driver).
+      !! Implemented in FAST_SparseSolveC.c.
+      function fast_sparse_lu_solve(n, nnz, colptr, rowind, nzval, &
+                                    nrhs1, b1, ldb1, nrhs2, b2, ldb2, info) &
+                                    bind(C, name='fast_sparse_lu_solve') result(ierr)
+         import :: c_int_glue, c_double_glue
+         integer(c_int_glue), value         :: n, nnz          !< system size and nonzeros
+         integer(c_int_glue), intent(in)    :: colptr(*)       !< CSC column pointers (0-based, n+1)
+         integer(c_int_glue), intent(in)    :: rowind(*)       !< CSC row indices (0-based, nnz)
+         real(c_double_glue), intent(in)    :: nzval(*)        !< CSC values (nnz)
+         integer(c_int_glue), value         :: nrhs1, ldb1     !< column count / leading dim of b1
+         real(c_double_glue), intent(inout) :: b1(*)           !< first RHS block, overwritten by solution
+         integer(c_int_glue), value         :: nrhs2, ldb2     !< column count / leading dim of b2 (0 to skip)
+         real(c_double_glue), intent(inout) :: b2(*)           !< second RHS block, overwritten by solution
+         integer(c_int_glue), intent(out)   :: info            !< SuperLU status
+         integer(c_int_glue)                :: ierr            !< 0 on success
+      end function fast_sparse_lu_solve
+
+      !> Returns the sparse-glue mode selected by the OPENFAST_SPARSE_GLUE environment variable
+      !! (0 = off, 1 = on, 2 = on with timing output).
+      function fast_sparse_glue_mode() bind(C, name='fast_sparse_glue_mode') result(mode)
+         import :: c_int_glue
+         integer(c_int_glue) :: mode
+      end function fast_sparse_glue_mode
+   end interface
+#endif
 
 private
 
@@ -661,8 +694,10 @@ subroutine ModGlue_CalcSteady(n_t_global, t_global, p, m, y, p_FAST, m_FAST, T, 
    real(DbKi)              :: DeltaAzimuth, AzimuthTargetDelta, AzimuthTarget
    real(DbKi)              :: psi                              !< psi (rotor azimuth) at which the outputs are defined
    real(DbKi)              :: error
+   real(DbKi)              :: refSpd
    logical                 :: ProcessAzimuth
-   integer(IntKi)          :: i, j, iy
+   logical                 :: linAll
+   integer(IntKi)          :: i, j, iy, iR
    integer(IntKi), parameter  :: iED = 1
 
    ErrStat = ErrID_None
@@ -810,23 +845,29 @@ subroutine ModGlue_CalcSteady(n_t_global, t_global, p, m, y, p_FAST, m_FAST, T, 
          ! Reset the azimuth index
          m%Lin%AzimuthIndex = 1
 
-         ! Forcing linearization if time is close to tmax (with sufficient margin)
-
-         ! If rotor has nonzero speed
-         if (T%ED%p(iED)%RotSpeed > 0) then
-
-            ! If simulation is at least 10 revolutions, and error in rotor speed less than 0.1%
-            if ((p_FAST%TMax > 10*(TwoPi_D)/T%ED%p(iED)%RotSpeed) .and. &
-                (t_global >= p_FAST%TMax - 2._DbKi*(TwoPi_D)/T%ED%p(iED)%RotSpeed)) then
-               if (abs(T%ED%y(iED)%RotSpeed - T%ED%p(iED)%RotSpeed)/T%ED%p(iED)%RotSpeed < 0.001) then
-                  m%CS%ForceLin = .true.
+         ! Forcing linearization if time is close to tmax (with sufficient margin).
+         ! Multi-rotor: the speed-based (or zero-speed fallback) criterion is
+         ! evaluated for every rotor; ForceLin is set only when all rotors qualify.
+         ! The upstream baseline checks rotor 1 (iED=1) only; single-rotor reduces
+         ! to that baseline branch (reference speed kept positive upstream).
+         linAll = .true.
+         do iR = 1, size(T%ED%y)
+            refSpd = abs(T%ED%p(iR)%RotSpeed)
+            if (refSpd > 0.0_DbKi) then
+               ! At least 10 revolutions, in the final 2 revolutions, and rotor
+               ! speed within 0.1% of its reference (direction-independent).
+               if (.not. (p_FAST%TMax > 10*(TwoPi_D)/refSpd .and. &
+                          t_global >= p_FAST%TMax - 2._DbKi*(TwoPi_D)/refSpd)) then
+                  linAll = .false.
+               else if (abs(T%ED%y(iR)%RotSpeed - T%ED%p(iR)%RotSpeed)/refSpd >= 0.001) then
+                  linAll = .false.
                end if
+            else
+               ! Zero-speed rotor: fallback to the final 1.5 DT forced-linearization.
+               if (t_global < p_FAST%TMax - 1.5_DbKi*p_FAST%DT) linAll = .false.
             end if
-         else
-            if (t_global >= p_FAST%TMax - 1.5_DbKi*p_FAST%DT) then
-               m%CS%ForceLin = .true.
-            end if
-         end if
+         end do
+         if (linAll) m%CS%ForceLin = .true.
 
       end if
    end if
@@ -927,7 +968,8 @@ subroutine ModGlue_Linearize_OP(p, m, y, p_FAST, m_FAST, y_FAST, t_global, Turbi
    integer(IntKi)                            :: Un
    integer(IntKi)                            :: StateLinIndex, InputLinIndex
    integer(IntKi), parameter                 :: iED = 1
-   character(200)                            :: SimStr
+   integer(IntKi)                            :: iR
+   character(512)                            :: SimStr
    character(MaxWrScrLen)                    :: BlankLine
    character(1024)                           :: LinRootName
    character(*), parameter                   :: Fmt = 'F10.2'
@@ -939,7 +981,21 @@ subroutine ModGlue_Linearize_OP(p, m, y, p_FAST, m_FAST, y_FAST, t_global, Turbi
    ! Write message to screen
    BlankLine = ""
    call WrOver(BlankLine)  ! BlankLine contains MaxWrScrLen spaces
-   SimStr = '(RotSpeed='//trim(Num2LStr(Turbine%ED%y(iED)%RotSpeed*RPS2RPM, Fmt))//' rpm, BldPitch1='//trim(Num2LStr(Turbine%ED%y(iED)%BlPitch(1)*R2D, Fmt))//' deg)'
+   ! Report every rotor's OP (multi-rotor: one entry per rotor, prefixed R<i>;
+   ! single rotor keeps the upstream string byte-for-byte).
+   SimStr = ''
+   do iR = 1, size(Turbine%ED%y)
+      if (size(Turbine%ED%y) > 1) then
+         if (iR > 1) then
+            SimStr = trim(SimStr)//'; R'//trim(Num2LStr(iR))//': '
+         else
+            SimStr = trim(SimStr)//'R'//trim(Num2LStr(iR))//': '
+         end if
+      end if
+      SimStr = trim(SimStr)//'RotSpeed='//trim(Num2LStr(Turbine%ED%y(iR)%RotSpeed*RPS2RPM, Fmt))//' rpm, BldPitch1='// &
+               trim(Num2LStr(Turbine%ED%y(iR)%BlPitch(1)*R2D, Fmt))//' deg'
+   end do
+   SimStr = '('//trim(SimStr)//')'
    call WrOver(' Performing linearization '//trim(Num2LStr(m%Lin%TimeIndex))//' at simulation time '//TRIM(Num2LStr(t_global))//' s. '//trim(SimStr))
    call WrScr('')
 
@@ -1175,6 +1231,14 @@ subroutine CalcGlueStateMatrices(Vars, Lin, JacScaleFactor, ErrStat, ErrMsg)
 
    ! *** get G matrix ****
    !----------------------
+#ifdef OPENFAST_USE_SUPERLU
+   ! Sparse direct path (#228): forms G in CSC and solves both right-hand sides with SuperLU
+   ! instead of dense GEMM + getrf/getrs. Opt-in via the OPENFAST_SPARSE_GLUE environment
+   ! variable so the default (dense LAPACK) behavior is bit-for-bit unchanged.
+   if (fast_sparse_glue_mode() > 0) then
+      call Sparse_SolveGlueSystem(Vars, Lin, JacScaleFactor, ErrStat2, ErrMsg2); if (Failed()) return
+   else
+#endif
    call AllocAry(G, size(Lin%dUdu, 1), size(Lin%dUdu, 2), 'G', ErrStat2, ErrMsg2); if (Failed()) return
    call AllocAry(ipiv, Vars%Nu, 'ipiv', ErrStat2, ErrMsg2); if (Failed()) return
 
@@ -1200,6 +1264,9 @@ subroutine CalcGlueStateMatrices(Vars, Lin, JacScaleFactor, ErrStat, ErrMsg)
    ! Deallocate G and ipiv because the solves are complete
    deallocate (G)
    deallocate (ipiv)
+#ifdef OPENFAST_USE_SUPERLU
+   end if
+#endif
 
    ! After this call, dUdu holds G^(-1)*dUdu and dUdy holds G^(-1)*dUdy
    call Postcondition(Vars%u, Lin%dUdu, Lin%dUdy, JacScaleFactor)
@@ -1224,9 +1291,18 @@ subroutine CalcGlueStateMatrices(Vars, Lin, JacScaleFactor, ErrStat, ErrMsg)
    call LAPACK_GEMM('N', 'N', 1.0_R8Ki, tmp, Lin%dUdu, 0.0_R8Ki, Lin%dXdu, ErrStat2, ErrMsg2); if (Failed()) return
 
    ! D
+#ifdef OPENFAST_USE_SUPERLU
+   if (fast_sparse_glue_mode() > 0) then
+      ! D = matmul(dYdu, dUdu) with dYdu applied row-wise (~4% dense)
+      call Sparse_MulRows(Lin%dYdu, Lin%dUdu, Lin%dYdu, ErrStat2, ErrMsg2); if (Failed()) return
+   else
+#endif
    tmp = Lin%dYdu
    ! D = matmul(dYdu, dUdu)
    call LAPACK_GEMM('N', 'N', 1.0_R8Ki, tmp, Lin%dUdu, 0.0_R8Ki, Lin%dYdu, ErrStat2, ErrMsg2); if (Failed()) return
+#ifdef OPENFAST_USE_SUPERLU
+   end if
+#endif
 
 contains
    logical function Failed()
@@ -1234,6 +1310,299 @@ contains
       Failed = ErrStat >= AbortErrLev
    end function Failed
 end subroutine
+
+#ifdef OPENFAST_USE_SUPERLU
+!----------------------------------------------------------------------------------------------------
+!> Sparse counterpart of the dense `G = dUdu + dUdy*D`, `Precondition`, `getrf`/`getrs` sequence.
+!!
+!! G is assembled directly in CSC form from the sparse structural pattern of `dUdu`, `dUdy` and
+!! `D = dYdu`, then scaled on the fly with the same diagonal similarity transform that
+!! `Precondition` applies to the dense G (G_hat = S^-1 G S, S = JacScaleFactor on load entries),
+!! and finally solved against both right-hand-side blocks with SuperLU (dgssv, COLAMD ordering,
+!! partial pivoting, no equilibration). Results are mathematically identical to the dense path up
+!! to floating-point summation order.
+!!
+!! The 3429x3429 dual-rotor G is 4.2% dense; the dense path spends ~30 s in GEMM plus ~18 s in
+!! getrf/getrs (#228-2 profiling). Only `dUdy` (2.1e4 nonzeros) times `D` (5.9e5 nonzeros) fills G,
+!! so the sparse product costs a few million flops.
+subroutine Sparse_SolveGlueSystem(Vars, Lin, JacScaleFactor, ErrStat, ErrMsg)
+   type(ModVarsType), intent(in)    :: Vars           !< Glue variable data
+   type(ModLinType), intent(inout)  :: Lin            !< Glue linearization data (dUdu/dUdy solved in place)
+   real(R8Ki), intent(in)           :: JacScaleFactor !< Scale factor for conditioning the Jacobians
+   integer(IntKi), intent(out)      :: ErrStat        !< Error status of the operation
+   character(*), intent(out)        :: ErrMsg         !< Error message if ErrStat /= ErrID_None
+
+   character(*), parameter          :: RoutineName = 'Sparse_SolveGlueSystem'
+   integer(IntKi)                   :: Nu, Ny               !< number of glue inputs / outputs
+   integer(IntKi)                   :: i, j, k, p, q, nz, jCnt, iMode, iInfo, iPass
+   integer(c_int_glue)                   :: iInfoC
+   integer(IntKi)                   :: nnzDU, nnzUD, nnzD
+   integer(IntKi)                   :: clock0, clock1, clock2, clockRate
+   real(R8Ki)                       :: tForm, tSolve, a
+   integer(IntKi), allocatable      :: duPtr(:), duInd(:), udPtr(:), udInd(:), dPtr(:), dInd(:)
+   integer(IntKi), allocatable      :: gPtr(:), gInd(:), jList(:), cur(:), cCnt(:)
+   integer(c_int_glue), allocatable      :: cColPtr(:), cRowInd(:)
+   real(R8Ki), allocatable          :: duVal(:), udVal(:), dVal(:), gVal(:), acc(:), sc(:), cVal(:)
+   integer(IntKi), allocatable      :: mark(:)
+   logical, allocatable             :: isLoad(:)
+
+   ErrStat = ErrID_None
+   ErrMsg = ''
+   Nu = size(Lin%dUdu, 1)
+   Ny = size(Lin%dYdu, 1)
+   if (size(Lin%dUdu, 2) /= Nu .or. size(Lin%dUdy, 1) /= Nu .or. size(Lin%dYdu, 2) /= Nu) then
+      call SetErrStat(ErrID_Fatal, 'Inconsistent glue matrix dimensions in sparse path.', ErrStat, ErrMsg, RoutineName)
+      return
+   end if
+   if (size(Lin%dUdy, 2) /= Ny) then
+      call SetErrStat(ErrID_Fatal, 'dUdy/dYdu column count mismatch in sparse path.', ErrStat, ErrMsg, RoutineName)
+      return
+   end if
+
+   iMode = fast_sparse_glue_mode()
+   call system_clock(clock0, clockRate)
+
+   ! --- load flags, identical criterion to Precondition (MV_IsLoad on the glue inputs)
+   allocate (isLoad(Nu)); isLoad = .false.
+   do i = 1, size(Vars%u)
+      associate (iLoc => Vars%u(i)%iLoc)
+         if (MV_IsLoad(Vars%u(i))) isLoad(iLoc(1):iLoc(2)) = .true.
+      end associate
+   end do
+   allocate (sc(Nu))
+   where (isLoad)
+      sc = JacScaleFactor
+   elsewhere
+      sc = 1.0_R8Ki
+   end where
+
+   ! --- sparse structural views of the three dense blocks
+   call DenseToCSR(Lin%dUdu, Nu, Nu, duPtr, duInd, duVal, nnzDU)
+   call DenseToCSR(Lin%dUdy, Nu, Ny, udPtr, udInd, udVal, nnzUD)
+   call DenseToCSR(Lin%dYdu, Ny, Nu, dPtr, dInd, dVal, nnzD)
+
+   ! --- G = dUdu + dUdy*D, row-major (CSR), skipping exact zeros
+   allocate (gPtr(Nu + 1)); gPtr(1) = 1
+   allocate (mark(Nu)); mark = 0
+   allocate (acc(Nu)); acc = 0.0_R8Ki
+   allocate (jList(Nu))
+
+   do iPass = 1, 2
+      nz = 0
+      if (iPass == 2) then
+         gPtr(1) = 1
+         mark = 0          ! must be reset: pass 1 left row stamps that would suppress registration
+      end if
+      do i = 1, Nu
+         acc = 0.0_R8Ki
+         jCnt = 0
+         ! rows of dUdy scaled by rows of D
+         do p = udPtr(i), udPtr(i + 1) - 1
+            k = udInd(p); a = udVal(p)
+            do q = dPtr(k), dPtr(k + 1) - 1
+               j = dInd(q)
+               if (mark(j) /= i) then
+                  mark(j) = i; jCnt = jCnt + 1; jList(jCnt) = j; acc(j) = a*dVal(q)
+               else
+                  acc(j) = acc(j) + a*dVal(q)
+               end if
+            end do
+         end do
+         ! plus dUdu
+         do p = duPtr(i), duPtr(i + 1) - 1
+            j = duInd(p)
+            if (mark(j) /= i) then
+               mark(j) = i; jCnt = jCnt + 1; jList(jCnt) = j; acc(j) = duVal(p)
+            else
+               acc(j) = acc(j) + duVal(p)
+            end if
+         end do
+
+         if (iPass == 1) then
+            do q = 1, jCnt
+               j = jList(q)
+               if (acc(j) /= 0.0_R8Ki) nz = nz + 1
+            end do
+         else
+            do q = 1, jCnt
+               j = jList(q)
+               if (acc(j) /= 0.0_R8Ki) then
+                  nz = nz + 1
+                  gInd(nz) = j
+                  gVal(nz) = acc(j)
+               end if
+            end do
+            gPtr(i + 1) = nz + 1
+         end if
+      end do
+      if (iPass == 1) then
+         allocate (gInd(nz), gVal(nz))
+      end if
+   end do
+
+   ! --- CSR -> CSC (0-based for SuperLU) with the S^-1 G S scaling folded into the values
+   allocate (cCnt(Nu)); cCnt = 0
+   do i = 1, Nu
+      do p = gPtr(i), gPtr(i + 1) - 1
+         cCnt(gInd(p)) = cCnt(gInd(p)) + 1
+      end do
+   end do
+   allocate (cColPtr(Nu + 1))
+   cColPtr(1) = 1
+   do j = 1, Nu
+      cColPtr(j + 1) = cColPtr(j) + cCnt(j)
+   end do
+   allocate (cRowInd(nz), cVal(nz), cur(Nu))
+   cur = cColPtr(1:Nu)
+   do i = 1, Nu
+      do p = gPtr(i), gPtr(i + 1) - 1
+         j = gInd(p)
+         cRowInd(cur(j)) = int(i - 1, c_int_glue)
+         cVal(cur(j)) = gVal(p)*sc(j)/sc(i)
+         cur(j) = cur(j) + 1
+      end do
+   end do
+   cColPtr = cColPtr - 1   ! 0-based column pointers
+
+   call system_clock(clock1, clockRate)
+   tForm = real(clock1 - clock0, R8Ki)/real(clockRate, R8Ki)
+
+   ! --- right-hand sides: hat{dUdu} = S^-1 dUdu, hat{dUdy} = S^-1 dUdy (load rows scaled)
+   do i = 1, size(Vars%u)
+      if (MV_IsLoad(Vars%u(i))) then
+         associate (iLoc => Vars%u(i)%iLoc)
+            Lin%dUdu(iLoc(1):iLoc(2), :) = Lin%dUdu(iLoc(1):iLoc(2), :)/JacScaleFactor
+            Lin%dUdy(iLoc(1):iLoc(2), :) = Lin%dUdy(iLoc(1):iLoc(2), :)/JacScaleFactor
+         end associate
+      end if
+   end do
+
+   ! --- sparse LU factor + both solves (in place on the RHS blocks)
+   iInfoC = -1
+   iInfoC = fast_sparse_lu_solve(int(Nu, c_int_glue), int(nz, c_int_glue), cColPtr, cRowInd, cVal, &
+                                 int(Ny, c_int_glue), Lin%dUdy, int(Nu, c_int_glue), &
+                                 int(Nu, c_int_glue), Lin%dUdu, int(Nu, c_int_glue), &
+                                 iInfoC)
+   iInfo = int(iInfoC)
+   if (iInfo /= 0) then
+      call SetErrStat(ErrID_Fatal, 'SuperLU failed in sparse glue solve (info='//trim(num2lstr(iInfo))//').', &
+                      ErrStat, ErrMsg, RoutineName)
+      return
+   end if
+
+   call system_clock(clock2, clockRate)
+   tSolve = real(clock2 - clock1, R8Ki)/real(clockRate, R8Ki)
+
+   if (iMode >= 2) then
+      write (0, *) '#228 sparse glue: Nu=', Nu, ' Ny=', Ny, ' nnz(G)=', nz, &
+                   ' (nnz dUdu/dUdy/D=', nnzDU, nnzUD, nnzD, ') form_s=', tForm, ' solve_s=', tSolve
+   end if
+
+end subroutine Sparse_SolveGlueSystem
+
+!----------------------------------------------------------------------------------------------------
+!> Sparse-row variant of the terminal `D = dYdu * dUdu` product. `dYdu` has only ~4% nonzeros
+!! (5.9e5 of 1.4e7 for the dual-rotor case) but the dense GEMM costs ~30 s of an 85 s
+!! linearization (#228-2). Here each row of the output is accumulated from a transposed copy of
+!! `dUdu` so every inner loop is a unit-stride DAXPY.
+subroutine Sparse_MulRows(A, B, C, ErrStat, ErrMsg)
+   real(R8Ki), intent(in)    :: A(:, :)     !< sparse left factor (ny x nu), not modified
+   real(R8Ki), intent(in)    :: B(:, :)     !< dense right factor (nu x nu)
+   real(R8Ki), intent(inout) :: C(:, :)     !< dense product (ny x nu), overwritten
+   integer(IntKi), intent(out) :: ErrStat
+   character(*), intent(out)   :: ErrMsg
+
+   character(*), parameter   :: RoutineName = 'Sparse_MulRows'
+   integer(IntKi)            :: ny, nu, i, k, p, nnzA
+   integer(IntKi), allocatable :: aPtr(:), aInd(:)
+   real(R8Ki), allocatable   :: aVal(:), Bt(:, :), buf(:)
+
+   ErrStat = ErrID_None
+   ErrMsg = ''
+   ny = size(A, 1); nu = size(A, 2)
+   if (size(C, 1) /= ny .or. size(C, 2) /= nu .or. size(B, 1) /= nu .or. size(B, 2) /= nu) then
+      call SetErrStat(ErrID_Fatal, 'Sparse_MulRows dimension mismatch.', ErrStat, ErrMsg, RoutineName)
+      return
+   end if
+
+   call DenseToCSR(A, ny, nu, aPtr, aInd, aVal, nnzA)
+
+   ! transposed copy of B so that a column of Bt (== a row of B) is contiguous
+   allocate (Bt(nu, nu))
+   call TransposeBlocked(B, Bt, nu, nu)
+
+   allocate (buf(nu))
+   do i = 1, ny
+      buf = 0.0_R8Ki
+      do p = aPtr(i), aPtr(i + 1) - 1
+         k = aInd(p)
+         buf = buf + aVal(p)*Bt(:, k)
+      end do
+      C(i, :) = buf
+   end do
+
+end subroutine Sparse_MulRows
+
+!----------------------------------------------------------------------------------------------------
+!> Out-of-place transpose with 64x64 tiling to keep both streams cache resident.
+subroutine TransposeBlocked(A, At, nRows, nCols)
+   real(R8Ki), intent(in)  :: A(:, :)      !< source
+   real(R8Ki), intent(out) :: At(:, :)     !< transpose
+   integer(IntKi), intent(in) :: nRows, nCols
+   integer(IntKi), parameter :: NB = 64
+   integer(IntKi) :: i, j, ib, jb, iEnd, jEnd
+
+   do jb = 1, nCols, NB
+      jEnd = min(jb + NB - 1, nCols)
+      do ib = 1, nRows, NB
+         iEnd = min(ib + NB - 1, nRows)
+         do j = jb, jEnd
+            do i = ib, iEnd
+               At(j, i) = A(i, j)
+            end do
+         end do
+      end do
+   end do
+end subroutine TransposeBlocked
+
+!----------------------------------------------------------------------------------------------------
+!> Converts a dense matrix to CSR (1-based pointers) by dropping exactly-zero entries.
+subroutine DenseToCSR(A, nRows, nCols, ptr, ind, val, nnz)
+   real(R8Ki), intent(in)                   :: A(:, :)   !< dense source block
+   integer(IntKi), intent(in)               :: nRows     !< rows of A
+   integer(IntKi), intent(in)               :: nCols     !< columns of A
+   integer(IntKi), allocatable, intent(out) :: ptr(:)    !< row pointers, size nRows+1 (1-based)
+   integer(IntKi), allocatable, intent(out) :: ind(:)    !< column indices, size nnz
+   real(R8Ki), allocatable, intent(out)     :: val(:)    !< values, size nnz
+   integer(IntKi), intent(out)              :: nnz       !< number of stored entries
+   integer(IntKi)                           :: i, j
+   integer(IntKi), allocatable              :: cur(:)
+
+   allocate (ptr(nRows + 1)); ptr = 0; ptr(1) = 1
+   do j = 1, nCols
+      do i = 1, nRows
+         if (A(i, j) /= 0.0_R8Ki) ptr(i + 1) = ptr(i + 1) + 1
+      end do
+   end do
+   do i = 1, nRows
+      ptr(i + 1) = ptr(i + 1) + ptr(i)
+   end do
+   nnz = ptr(nRows + 1) - 1
+
+   allocate (ind(nnz), val(nnz), cur(nRows))
+   cur = ptr(1:nRows)
+   do j = 1, nCols
+      do i = 1, nRows
+         if (A(i, j) /= 0.0_R8Ki) then
+            ind(cur(i)) = j
+            val(cur(i)) = A(i, j)
+            cur(i) = cur(i) + 1
+         end if
+      end do
+   end do
+   deallocate (cur)
+end subroutine DenseToCSR
+#endif
 
 !> Precondition returns the preconditioned matrix, hat{G}, such that hat{G} = S^(-1) G S withS^(-1 defined
 !! such that loads are scaled by p_FAST%UJacSclFact. It also returns the preconditioned matrices hat{dUdu} and

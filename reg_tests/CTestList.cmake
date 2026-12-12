@@ -585,3 +585,21 @@ sed_regression("sed_test_freewheel"                           "simple-elastodyn"
 
 # Wavetank library interface (MD + SS + AD)
 py_wavetank_regression("py_wavetank_test1"                    "wavetank;aerodyn;moordyn;seastate;python;scaled")
+
+#===============================================================================
+# Opt-in sparse-glue equivalence check (#232-2)
+#   Only registered when the build links SuperLU.  Reference products stay dense;
+#   the test re-runs one linearization case in an isolated copy and asserts the
+#   sparse path reproduces the dense .lin numerically (rel <= 1e-9).
+#===============================================================================
+if(OPENFAST_USE_SUPERLU)
+  add_test(NAME "openfast_sparse_glue_verify"
+    COMMAND bash "${CMAKE_CURRENT_LIST_DIR}/verify_sparse_glue.sh"
+            "${CTEST_OPENFAST_EXECUTABLE}"
+            "${CMAKE_CURRENT_LIST_DIR}/r-test/glue-codes/openfast/5MW_Land_Linear_Aero"
+            "${CTEST_BINARY_DIR}/sparse_glue_check"
+            "1e-9")
+  set_tests_properties("openfast_sparse_glue_verify" PROPERTIES
+    LABELS "openfast;sparse;linear"
+    TIMEOUT 900)
+endif()

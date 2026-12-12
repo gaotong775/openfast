@@ -39,6 +39,20 @@ if (${_build_type} STREQUAL "RELEASE" AND NOT WIN32)
   set_source_files_properties(src/FAST_Types.f90 PROPERTIES COMPILE_FLAGS "-O2")
 endif()
 
+# ---- Optional sparse direct solver for the glue linearization (#228) ----
+# When ON, FAST_ModGlue.f90 can assemble the linearization matrix G in CSC form and solve it with
+# SuperLU instead of dense GEMM + LAPACK getrf/getrs. The sparse path is selected at run time by
+# the OPENFAST_SPARSE_GLUE environment variable (0/unset = dense, the default behavior).
+option(OPENFAST_USE_SUPERLU "Use SuperLU as a sparse direct solver for the glue linearization" OFF)
+if (OPENFAST_USE_SUPERLU)
+  find_path(SUPERLU_INCLUDE_DIR NAMES slu_ddefs.h PATH_SUFFIXES superlu)
+  find_library(SUPERLU_LIBRARY NAMES superlu)
+  if (NOT SUPERLU_INCLUDE_DIR OR NOT SUPERLU_LIBRARY)
+    message(FATAL_ERROR "OPENFAST_USE_SUPERLU=ON but SuperLU was not found. Install libsuperlu-dev or set SUPERLU_INCLUDE_DIR/SUPERLU_LIBRARY.")
+  endif()
+  message(STATUS "SuperLU sparse glue solver: ${SUPERLU_LIBRARY} (headers: ${SUPERLU_INCLUDE_DIR})")
+endif()
+
 add_library(openfast_prelib STATIC
   src/Glue_Types.f90
   src/FAST_Types.f90
@@ -77,6 +91,12 @@ add_library(openfast_postlib STATIC
   src/FAST_AeroMap.f90
   src/FAST_Solver.f90
 )
+if (OPENFAST_USE_SUPERLU)
+  target_sources(openfast_postlib PRIVATE src/FAST_SparseSolveC.c)
+  target_compile_definitions(openfast_postlib PUBLIC OPENFAST_USE_SUPERLU)
+  target_include_directories(openfast_postlib PUBLIC ${SUPERLU_INCLUDE_DIR})
+  target_link_libraries(openfast_postlib ${SUPERLU_LIBRARY})
+endif()
 target_link_libraries(openfast_postlib openfast_prelib extinflowlib)
 target_include_directories(openfast_postlib PUBLIC 
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>  
