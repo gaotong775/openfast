@@ -362,6 +362,7 @@ of_regression("5MW_TLP_DLL_WTurb_WavesIrr_WavesMulti"  "openfast;elastodyn;aerod
 of_regression("5MW_OC3Spar_DLL_WTurb_WavesIrr"         "openfast;elastodyn;aerodyn;servodyn;hydrodyn;map;offshore")
 of_regression("5MW_OC4Semi_WSt_WavesWN"                "openfast;elastodyn;aerodyn;servodyn;hydrodyn;moordyn;offshore")
 of_regression("5MW_MRSemi_DLL_WSt_WavesIrr"            "openfast;elastodyn;aerodyn;servodyn;hydrodyn;moordyn;offshore;subdyn;olaf;multirotor")
+of_regression("5MW_MRSemi_DLL_WSt_WavesIrr_mirror"     "openfast;elastodyn;aerodyn;servodyn;hydrodyn;moordyn;offshore;subdyn;olaf;multirotor;mirror")
 of_regression("5MW_Land_BD_DLL_WTurb"                  "openfast;beamdyn;aerodyn;servodyn")
 of_regression("5MW_Land_BD_DLL_WTurb_StC"              "openfast;beamdyn;aerodyn;servodyn;stc")
 of_regression("5MW_Land_BD_Init"                       "openfast;beamdyn;aerodyn;servodyn")
@@ -625,15 +626,15 @@ endif()
 
 #===============================================================================
 # E14: MirrorRotor expected failures
-#   The upstream v5.0.0 baselines for these two cases were generated with a
+#   The upstream v5.0.0 baselines for these original cases were generated with a
 #   binary that read MirrorRotor = F T but did not apply it.  The current branch
-#   implements the documented reverse-rotation semantics, so these two cases
+#   implements the documented reverse-rotation semantics, so these original cases
 #   deliberately differ from the old baselines.  Keep the official baselines
 #   untouched and tag the cases so a "green" run can exclude them:
 #       ctest -L openfast -LE expected-fail
 #   New mirror baselines live in the sibling *_mirror case directories.
 #===============================================================================
-foreach(_mirror_case "MHK_RM1_Floating_MR" "MHK_RM1_Floating_MR_Linear")
+foreach(_mirror_case "MHK_RM1_Floating_MR" "MHK_RM1_Floating_MR_Linear" "5MW_MRSemi_DLL_WSt_WavesIrr")
   get_test_property("${_mirror_case}" LABELS _mirror_labels)
   if(NOT _mirror_labels OR _mirror_labels STREQUAL "NOTFOUND")
     set(_mirror_labels "")
