@@ -217,10 +217,13 @@ subroutine DBEMT_Init( InitInp, u, p, x, OtherState, m, Interval, InitOut, ErrSt
             end if
       end do
 
-      ! Tangential/swirl induction (indx=2) is a quasi-steady algebraic feed-through;
-      ! it carries no lag state and therefore occupies no linearization state slot.
-      ! Only the axial lag states vind(1), vind_1(1) are linearized.
-      p%lin_nx = p%numNodes*p%numBlades*2
+      if (p%DBEMT_Mod == DBEMT_cont_tauConst) then
+         ! Tangential/swirl induction is a quasi-steady algebraic feed-through for Mod=3;
+         ! only the axial lag states vind(1), vind_1(1) are linearized.
+         p%lin_nx = p%numNodes*p%numBlades*2
+      else
+         p%lin_nx = p%numNodes*p%numBlades*4 ! vind and vind_1 (both components)
+      end if
    else
       p%lin_nx = 0
    end if
@@ -378,8 +381,10 @@ subroutine DBEMT_UpdateStates( i, j, t, n, u, uTimes, p, x, OtherState, m, errSt
 
    else ! finite difference formulation:
 
-      ! Axial induction (indx=1): two-stage Dirk-Ghawl-Wright lag (wake convection delay).
-      indx = 1
+      ! Mod=1/2 finite-difference DBEMT: axial and tangential components both use the
+      ! two-stage Dirk-Ghawl-Wright lag. The tangential quasi-steady feed-through is
+      ! reserved for the Mod=3 continuous formulation above.
+      do indx=1,2
 
          B =  ( u(2)%element(i,j)%vind_s(indx) - u(1)%element(i,j)%vind_s(indx) ) / p%dt                    ! Eqn. 1.17c  ! bjj: note that interpOrder will affect this numerical derivative
          A =    u(1)%element(i,j)%vind_s(indx) + B*p%k_0ye*OtherState%tau1                                  ! Eqn. 1.17b
@@ -392,10 +397,7 @@ subroutine DBEMT_UpdateStates( i, j, t, n, u, uTimes, p, x, OtherState, m, errSt
          x%element(i,j)%vind(indx) = C0_2*exp(-p%dt/OtherState%tau2) + A + B*(p%dt-OtherState%tau1-OtherState%tau2) &
                                + (C0/(1-k_tau))*exp(-p%dt/OtherState%tau1)                                  ! Eqn. 1.25
 
-      ! Tangential/swirl induction (indx=2): quasi-steady. The DW lag describes axial wake
-      ! convection only; the tangential component bypasses the tau1/tau2 filter and follows
-      ! the quasi-steady induction directly.
-      x%element(i,j)%vind(2) = u(1)%element(i,j)%vind_s(2)
+      end do
 
    end if
 end subroutine DBEMT_UpdateStates
@@ -534,13 +536,15 @@ subroutine DBEMT_CalcOutput( i, j, t, u, y_vind, p, x, OtherState, m, errStat, e
    if ( .not. OtherState%areStatesInitialized(i,j) ) then
       y_vind = u%element(i,j)%vind_s
    else
-      ! Axial induction (indx=1) follows the two-stage DW lag state.
-      y_vind(1) = x%element(i,j)%vind(1)
-      ! Tangential/swirl induction (indx=2): quasi-steady algebraic follow to the
-      ! quasi-steady induction, independent of the lag states. This keeps the ∂vind(2)/∂u
-      ! direct feed-through gain in the linearization D matrix and removes the tangential
-      ! column dependence from C (dYdx); the tangential lag states do not evolve.
-      y_vind(2) = u%element(i,j)%vind_s(2)
+      if (p%DBEMT_Mod == DBEMT_cont_tauConst) then
+         ! Axial induction follows the two-stage DW lag state; tangential induction is
+         ! a quasi-steady algebraic feed-through for Mod=3.
+         y_vind(1) = x%element(i,j)%vind(1)
+         y_vind(2) = u%element(i,j)%vind_s(2)
+      else
+         ! Mod=1/2: both axial and tangential inductions carry the DW lag state.
+         y_vind = x%element(i,j)%vind
+      end if
    end if
    
       
