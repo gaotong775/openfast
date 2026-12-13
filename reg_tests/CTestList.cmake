@@ -605,6 +605,18 @@ if(OPENFAST_USE_SUPERLU)
   set_tests_properties("openfast_sparse_glue_verify" PROPERTIES
     LABELS "openfast;sparse;linear"
     TIMEOUT 900)
+
+  # Dual-rotor harness: the main #228 target case (Nu=3429, nnz(G)=517095).
+  # Guards the sparse path on the larger two-RHS glue system against dense LAPACK.
+  add_test(NAME "openfast_sparse_glue_verify_2rot"
+    COMMAND bash "${CMAKE_CURRENT_LIST_DIR}/verify_sparse_glue.sh"
+            "${CTEST_OPENFAST_EXECUTABLE}"
+            "${CMAKE_CURRENT_LIST_DIR}/r-test/glue-codes/openfast/_harness_2rot"
+            "${CTEST_BINARY_DIR}/sparse_glue_check_2rot"
+            "1e-9")
+  set_tests_properties("openfast_sparse_glue_verify_2rot" PROPERTIES
+    LABELS "openfast;sparse;linear;multirotor"
+    TIMEOUT 600)
 endif()
 
 #===============================================================================
