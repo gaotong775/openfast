@@ -18,6 +18,8 @@ The automated regression test runs CTest and can be executed by running either o
 
 The regression test can be executed manually with the included driver `manualRegressionTest.py`. Run `manualRegressionTest.py -h` for usage.
 
+Known feature-induced expected failures (currently the `MirrorRotor` cases) are listed in [`KNOWN_FAILURES.md`](KNOWN_FAILURES.md). Exclude them with `ctest -L openfast -LE expected-fail`.
+
 In both modes of execution a subdirectory is created in the build directory called `reg_tests` where all of the input files for the test cases are copied and all of the locally generated outputs are stored.
 
 ## r-test
