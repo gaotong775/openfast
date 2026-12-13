@@ -7485,6 +7485,8 @@ END SUBROUTINE FAST_RestoreFromCheckpoint_Tary
 SUBROUTINE FAST_RestoreFromCheckpoint_T(t_initial, n_t_global, NumTurbines, Turbine, CheckpointRoot, ErrStat, ErrMsg, Unit, silent )
    USE BladedInterface, ONLY: CallBladedDLL  ! Hack for Bladed-style DLL
    USE BladedInterface, ONLY: GH_DISCON_STATUS_RESTARTING
+   USE ElastoDyn_IO, ONLY: ED_InitChannelDescriptors
+   USE AeroDyn_IO, ONLY: AD_InitChannelDescriptors
 
    REAL(DbKi),               INTENT(INOUT) :: t_initial           !< initial time
    INTEGER(IntKi),           INTENT(INOUT) :: n_t_global          !< loop counter
@@ -7548,6 +7550,16 @@ SUBROUTINE FAST_RestoreFromCheckpoint_T(t_initial, n_t_global, NumTurbines, Turb
       ! Unpack registry file into turbine data structure
    call FAST_UnpackTurbineType(RF, Turbine)
       call SetErrStat(RF%ErrStat, RF%ErrMsg, ErrStat, ErrMsg, RoutineName )
+      if (ErrStat >= AbortErrLev) return
+
+      ! E15-b: module-level ED channel-slot tables are not part of the checkpoint (they are
+      ! static lookup data, not per-instance state); rebuild them after unpack so restart
+      ! does not read empty arrays in ED_CalcOutput.
+   call ED_InitChannelDescriptors( ErrStat2, ErrMsg2 )
+      call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
+      if (ErrStat >= AbortErrLev) return
+   call AD_InitChannelDescriptors( ErrStat2, ErrMsg2 )
+      call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName )
       if (ErrStat >= AbortErrLev) return
 
       ! close file if necessary (do this after unpacking turbine data, so that TurbID is set)

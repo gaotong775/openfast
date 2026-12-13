@@ -581,6 +581,10 @@ IMPLICIT NONE
     INTEGER(IntKi) , DIMENSION(:,:), ALLOCATABLE  :: PM      !< Array of DOF indices (pointers) that contribute to the angular velocity of the blade elements (body M) in the inertia frame [-]
     LOGICAL , DIMENSION(:), ALLOCATABLE  :: DOF_Flag      !< Array which stores values of the feature flags for each DOF [-]
     CHARACTER(99) , DIMENSION(:), ALLOCATABLE  :: DOF_Desc      !< Array which stores descriptions of each DOF [-]
+    INTEGER(IntKi) , DIMENSION(:), ALLOCATABLE  :: DOF_BP      !< Runtime blade pitch DOF indices, one per blade (per-rotor parameter) [-]
+    INTEGER(IntKi) , DIMENSION(:,:), ALLOCATABLE  :: DOF_BE      !< Runtime blade edgewise DOF indices (blade, mode) (per-rotor parameter) [-]
+    INTEGER(IntKi) , DIMENSION(:,:), ALLOCATABLE  :: DOF_BF      !< Runtime blade flapwise DOF indices (blade, mode) (per-rotor parameter) [-]
+    INTEGER(IntKi)  :: DOF_Teet = 0_IntKi      !< Runtime teeter DOF index; 0 when the rotor has no teeter DOF (per-rotor parameter) [-]
     TYPE(ED_ActiveDOFs)  :: DOFs      !< Active degrees of freedom in the model [-]
     INTEGER(IntKi)  :: NumOuts = 0      !< Number of parameters in the output list (number of outputs requested) [-]
     CHARACTER(20)  :: OutFmt      !< Output format for tabular data [-]
@@ -4920,6 +4924,43 @@ subroutine ED_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
       end if
       DstParamData%DOF_Desc = SrcParamData%DOF_Desc
    end if
+   if (allocated(SrcParamData%DOF_BP)) then
+      LB(1:1) = lbound(SrcParamData%DOF_BP)
+      UB(1:1) = ubound(SrcParamData%DOF_BP)
+      if (.not. allocated(DstParamData%DOF_BP)) then
+         allocate(DstParamData%DOF_BP(LB(1):UB(1)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%DOF_BP.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%DOF_BP = SrcParamData%DOF_BP
+   end if
+   if (allocated(SrcParamData%DOF_BE)) then
+      LB(1:2) = lbound(SrcParamData%DOF_BE)
+      UB(1:2) = ubound(SrcParamData%DOF_BE)
+      if (.not. allocated(DstParamData%DOF_BE)) then
+         allocate(DstParamData%DOF_BE(LB(1):UB(1),LB(2):UB(2)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%DOF_BE.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%DOF_BE = SrcParamData%DOF_BE
+   end if
+   if (allocated(SrcParamData%DOF_BF)) then
+      LB(1:2) = lbound(SrcParamData%DOF_BF)
+      UB(1:2) = ubound(SrcParamData%DOF_BF)
+      if (.not. allocated(DstParamData%DOF_BF)) then
+         allocate(DstParamData%DOF_BF(LB(1):UB(1),LB(2):UB(2)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstParamData%DOF_BF.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstParamData%DOF_BF = SrcParamData%DOF_BF
+   end if
+   DstParamData%DOF_Teet = SrcParamData%DOF_Teet
    call ED_CopyActiveDOFs(SrcParamData%DOFs, DstParamData%DOFs, CtrlCode, ErrStat2, ErrMsg2)
    call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
    if (ErrStat >= AbortErrLev) return
@@ -5712,6 +5753,15 @@ subroutine ED_DestroyParam(ParamData, ErrStat, ErrMsg)
    if (allocated(ParamData%DOF_Desc)) then
       deallocate(ParamData%DOF_Desc)
    end if
+   if (allocated(ParamData%DOF_BP)) then
+      deallocate(ParamData%DOF_BP)
+   end if
+   if (allocated(ParamData%DOF_BE)) then
+      deallocate(ParamData%DOF_BE)
+   end if
+   if (allocated(ParamData%DOF_BF)) then
+      deallocate(ParamData%DOF_BF)
+   end if
    call ED_DestroyActiveDOFs(ParamData%DOFs, ErrStat2, ErrMsg2)
    call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
    if (allocated(ParamData%OutParam)) then
@@ -5895,6 +5945,10 @@ subroutine ED_PackParam(RF, Indata)
    call RegPackAlloc(RF, InData%PM)
    call RegPackAlloc(RF, InData%DOF_Flag)
    call RegPackAlloc(RF, InData%DOF_Desc)
+   call RegPackAlloc(RF, InData%DOF_BP)
+   call RegPackAlloc(RF, InData%DOF_BE)
+   call RegPackAlloc(RF, InData%DOF_BF)
+   call RegPack(RF, InData%DOF_Teet)
    call ED_PackActiveDOFs(RF, InData%DOFs) 
    call RegPack(RF, InData%NumOuts)
    call RegPack(RF, InData%OutFmt)
@@ -6154,6 +6208,10 @@ subroutine ED_UnPackParam(RF, OutData)
    call RegUnpackAlloc(RF, OutData%PM); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%DOF_Flag); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%DOF_Desc); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%DOF_BP); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%DOF_BE); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%DOF_BF); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%DOF_Teet); if (RegCheckErr(RF, RoutineName)) return
    call ED_UnpackActiveDOFs(RF, OutData%DOFs) ! DOFs 
    call RegUnpack(RF, OutData%NumOuts); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%OutFmt); if (RegCheckErr(RF, RoutineName)) return

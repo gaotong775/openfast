@@ -1375,13 +1375,6 @@ MODULE ElastoDyn_IO
 
    IMPLICIT NONE
 
-   ! Runtime blade-block DOF indices, allocated/filled in Init_DOFparameters() by the
-   ! C1 layout formula. Shapes follow NumBl; DOF_Teet = 0 when the rotor has no teeter DOF.
-   INTEGER(IntKi), SAVE, DIMENSION(:),   ALLOCATABLE :: DOF_BP   !< blade K pitch DOF index
-   INTEGER(IntKi), SAVE, DIMENSION(:,:), ALLOCATABLE :: DOF_BE   !< blade K edge mode index (K,NumBE)
-   INTEGER(IntKi), SAVE, DIMENSION(:,:), ALLOCATABLE :: DOF_BF   !< blade K flap mode index (K,NumBF)
-   INTEGER(IntKi), SAVE                              :: DOF_Teet = 0_IntKi  !< rotor teeter DOF index; 0 = none
-
    ! F3-C B-1: inert channel-family registry (descriptor table). Built once in ED_Init after
    ! ED_SetParameters; the active SetOutParam lookup still uses the legacy static main tables
    ! (3.2 will bind this registry to name resolution and arithmetic slots).

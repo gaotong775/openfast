@@ -554,6 +554,10 @@ typedef	^	ParameterType	IntKi	NPM	-	-	-	"Number of DOFs that contribute to the a
 typedef	^	ParameterType	IntKi	PM	{:}{:}	-	-	"Array of DOF indices (pointers) that contribute to the angular velocity of the blade elements (body M) in the inertia frame"
 typedef	^	ParameterType	LOGICAL	DOF_Flag	{:}	-	-	"Array which stores values of the feature flags for each DOF"
 typedef	^	ParameterType	CHARACTER(99)	DOF_Desc	{:}	-	-	"Array which stores descriptions of each DOF"
+typedef	^	ParameterType	IntKi	DOF_BP	{:}	-	-	"Runtime blade pitch DOF indices, one per blade (per-rotor parameter)"	-
+typedef	^	ParameterType	IntKi	DOF_BE	{:}{:}	-	-	"Runtime blade edgewise DOF indices (blade, mode) (per-rotor parameter)"	-
+typedef	^	ParameterType	IntKi	DOF_BF	{:}{:}	-	-	"Runtime blade flapwise DOF indices (blade, mode) (per-rotor parameter)"	-
+typedef	^	ParameterType	IntKi	DOF_Teet	-	0	-	"Runtime teeter DOF index; 0 when the rotor has no teeter DOF (per-rotor parameter)"	-
 typedef	^	ParameterType	ED_ActiveDOFs	DOFs	-	-	-	"Active degrees of freedom in the model"
 typedef	^	ParameterType	IntKi	NumOuts	-	0	-	"Number of parameters in the output list (number of outputs requested)"	-
 typedef	^	ParameterType	CHARACTER(20)	OutFmt	-	-	-	"Output format for tabular data"	-
