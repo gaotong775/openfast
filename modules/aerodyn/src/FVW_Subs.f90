@@ -2090,13 +2090,16 @@ subroutine FakeGroundEffect(p, x, m, ErrStat, ErrMsg)
       enddo
    endif
    if (nBelow>0 .and. .not.bClamp) then
-      print*,'[WARN] Check the simulation, some vortices were found below the ground plane (image GE active, positions left unchanged): ',nBelow
+      print '(A,I0,A,F10.3,A)','[WARN] Check the simulation, some vortices were found below the ground plane (image GE active, positions left unchanged): ',nBelow,' nodes; plane z =',p%zMirror,' m'
    elseif (nBelow>0) then
-      print*,'[WARN] Check the simulation, some vortices were found below the ground: ',nBelow
+      print '(A,I0,A,F10.3,A)','[WARN] Check the simulation, some vortices were found below the ground: ',nBelow,' nodes; plane z =',p%zMirror,' m'
    endif
    if (nBelowFW>0) then
-      print*,'[WARN] Check the simulation, some far-wake vortices were found below the ground: ',nBelowFW
+      print '(A,I0,A,F10.3,A)','[WARN] Check the simulation, some far-wake vortices were found below the ground: ',nBelowFW,' nodes; plane z =',p%zMirror,' m'
    endif
+   ! E10c-d-3: a large count here usually means that the vertical datum of the deck and zGround do
+   ! not match (e.g. an onshore deck built from an offshore one), rather than a physical wake-wall
+   ! interaction. zGround must be on the fluid side of the rotor; see the OLAF input documentation.
 end subroutine FakeGroundEffect
 
 !> Compute typical aerodynamic outputs based on:

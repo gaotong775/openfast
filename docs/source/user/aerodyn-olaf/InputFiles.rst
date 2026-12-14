@@ -223,7 +223,9 @@ options: 1) no treatment *[0]* and 2) mirrored vorticity *[1]*. The mirrored
 vorticity accounts for the ground effect. Dedicated options to account for the
 shear vorticity will be implemented at a later time. The shear velocity profile
 is handled by *InflowWind* irrespective of this input. The default option is
-*[0]*.
+*[0]*. Note that `ShearModel=1` is the legacy spelling of the ground-effect image
+and mirrors about the hard-coded plane `z=0`; the current, plane-correct option is
+**GEMethod** (see below).
 
 
 Speedup Options
@@ -360,6 +362,7 @@ Currently, the advanced options supported are as follows:
    0.5           kFrozenNWEnd   - Fraction of wake induced velocity at end of frozen wake, {default: 0.5} 
    0.0           zGround        - Ground height, used to enforce that no vortices go into the ground {default: 0.0}
    0.1           zGroundPush    - Ground push back, vortices that are lower than zGround are placed back at zGroundPush {default: 0.1}
+   -1            GEMethod       - Ground-effect method {-1: derive from ShearModel (legacy), 0: off, 1: image of the wake vorticity about zGround, 3: image of wake and blade bound vorticity} {default: -1}
 
 
 
@@ -418,7 +421,17 @@ about a sphere.
 **zGround** [float] Height in meters below which vortex points are not allowed to be and if any are present they will be pushed back above the ground at the height defined by **zGroundPush** (in meters). Default is `0.0`.
 For MHK, the sea bed location, based on the water depth is added to **zGround**.
 
+**The plane must lie on the fluid side of the rotor**: the rotor (lifting line) has to stay above `zGround`, below the rotor for an air case and at the seabed for an MHK turbine. This is a physical requirement of both the clamp below and the image vorticity of **GEMethod**, not a mere convention: if the plane is placed above the rotor — for instance an onshore deck that kept the offshore vertical datum while `zGround` was reset to `0` — the clamp pushes the whole wake onto the plane and the simulation diverges within seconds, while the mirror image becomes meaningless. OLAF reports this configuration once at initialization.
+
 **zGroundPush** [float] Ground push back, see **zGround**. Default is `0.1`.
+
+**GEMethod** [switch] Ground-effect method, mirroring the vorticity about the wall at `zGround` (shifted by the water depth for MHK). Four values are accepted:
+
+- `-1` (default) legacy behaviour: `GEMethod` is derived from **ShearModel**, i.e. `ShearModel=0` means no ground effect and `ShearModel=1` means mirrored vorticity about the hard-coded plane `z=0`. Use `1` for the current, plane-correct spelling of the same physical model.
+- `0` no ground effect. Vortices that penetrate the wall are clamped back at `zGround+zGroundPush`.
+- `1` image of the **wake** vorticity about `zGround`. The wall boundary condition (zero normal velocity) is carried by the mirrored vortex system instead of the clamp, which is therefore disabled when this option is active.
+- `3` image of the wake **and** of the blade bound vorticity about `zGround`. This is the self-consistent version of `1`, at a higher cost. Note that for a rotor whose axis is parallel to the wall the momentum-type ground effect vanishes for an infinitely long wake, and the remaining contribution is a few percent for the wake lengths reachable here.
+- `2` (source-panel wall) is a reserved value and is deliberately not implemented: the image is the exact solution for an infinite plane, and a panel solve would only converge to it.
 
 
 
