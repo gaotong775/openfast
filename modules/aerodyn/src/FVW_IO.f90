@@ -238,7 +238,8 @@ SUBROUTINE FVW_ReadInputFile( FileName, p, m, Inp, ErrStat, ErrMsg )
    if (Check(p%WakeConvTurns<0.0_ReKi, 'WakeConvTurns must be >= 0')) return
    if (Check(p%zGroundPush<0.0_ReKi, 'zGroundPush must be >= 0 to keep wake vortices above the ground')) return
    if (Check(.not.(ANY(idGEVALID==p%GEMethod)), 'Ground-effect method (GEMethod) not valid: '//trim(Num2LStr(p%GEMethod))//' (use -1, 0, 1 or 3)')) return
-   if (Check(p%GEMethod==idGEPanel, 'GEMethod=2 (panel-based ground effect) is not implemented yet (phase 3 of E10c); use 0, 1 or 3')) return
+   if (Check(p%GEMethod==idGEPanel, 'GEMethod=2 (source-panel ground effect) is deliberately not implemented: the image is the exact '//&
+      'solution for an infinite plane and a panel solve would only converge to it (see E10c-d-2); use 0, 1 or 3')) return
 
    ! At least one NW panel if FW, this shoudln't be a problem since the LL is in NW, but safety for now
    !if (Check( (Inp%nNWPanels<=0).and.(Inp%nFWPanels>0)      , 'At least one near wake panel is required if the number of far wake panel is >0')) return

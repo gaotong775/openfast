@@ -49,7 +49,7 @@ module FVW_SUBS
    integer(IntKi), parameter :: idGEAuto   = -1   ! derive from ShearModel (legacy behaviour)
    integer(IntKi), parameter :: idGEOff    = 0    ! no image; crude clamp only
    integer(IntKi), parameter :: idGEImage  = 1    ! image vorticity about zMirror
-   integer(IntKi), parameter :: idGEPanel  = 2    ! panel/image-surface (phase 3, not implemented)
+   integer(IntKi), parameter :: idGEPanel  = 2    ! reserved: source-panel wall, deliberately not implemented (see below)
    integer(IntKi), parameter :: idGEImageBound = 3 ! image vorticity about zMirror, wake + blade bound vorticity (E10c-d)
    integer(IntKi), parameter, dimension(5) :: idGEVALID = (/idGEAuto, idGEOff, idGEImage, idGEPanel, idGEImageBound /)
    ! Velocity calculation method
@@ -72,6 +72,20 @@ contains
 !> True when the ground-effect method carries the wall boundary condition by
 !! mirroring the vorticity about zMirror. This is the wake-only image (idGEImage)
 !! and its extension that also mirrors the blade bound vorticity (idGEImageBound).
+!!
+!! idGEPanel is kept as a reserved id but is intentionally NOT implemented
+!! (E10c-d-2).  For potential flow about an infinite plane the half-space
+!! solution obtained by mirroring the complete vortex system is exact, not an
+!! approximation: the image alone cancels the wall-normal velocity everywhere on
+!! the plane.  A source/doublet panel discretisation of the same plane solves the
+!! same boundary condition numerically and therefore converges to the image
+!! solution as the panels are refined - it can verify the image, but it cannot
+!! change the physics, while costing a dense linear solve every time step inside
+!! the circulation iteration.  The remaining disagreement with the classical
+!! ground-effect band is a matter of the reference formula, not of the wall model:
+!! (R/4h)^2 is a hover result for a rotor whose axis is normal to the ground,
+!! whereas the MHK rotor axis is parallel to the wall.  See
+!! audit/E10c-d-2_panel_decision_and_scale.md.
 logical function GE_MirrorVorticity(GEMethod)
    integer(IntKi), intent(in) :: GEMethod
    GE_MirrorVorticity = (GEMethod==idGEImage) .or. (GEMethod==idGEImageBound)
