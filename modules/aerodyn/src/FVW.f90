@@ -478,6 +478,25 @@ SUBROUTINE FVW_SetParametersFromInputFile( InputFileData, p, ErrStat, ErrMsg )
    p%WingRegParam         = InputFileData%WingRegParam
    p%CoreSpreadEddyVisc   = InputFileData%CoreSpreadEddyVisc
    p%ShearModel           = InputFileData%ShearModel
+   ! --- E10c ground-effect method -------------------------------------------------
+   ! Plane of the physical ground: zGround, shifted to the seabed for MHK turbines.
+   p%zMirror = p%zGround
+   if (p%MHK /= MHK_None) p%zMirror = p%zMirror - p%WtrDpth
+   if (p%GEMethod < 0) then
+      ! Legacy behaviour: ShearModel=1 meant "mirrored vorticity" and the mirror plane
+      ! was hard-coded at z=0. Keep that plan exactly (zMirror=0) so that the default
+      ! path stays bit-identical; GEMethod=1 is the new, plane-correct spelling.
+      if (p%ShearModel==idShearMirror) then
+         p%GEMethod = idGEImage
+         call WrScr(' [INFO] OLAF: ShearModel=1 implies legacy image vorticity about z=0. Use GEMethod=1 for the ground/seabed plane.')
+         p%zMirror = 0.0_ReKi
+      else
+         p%GEMethod = idGEOff
+      endif
+   endif
+   if (p%GEMethod==idGEImage) then
+      call WrScr(' [INFO] OLAF: image-vorticity ground effect, mirror plane z = '//trim(Num2LStr(p%zMirror))//' m (GEMethod='//trim(Num2LStr(p%GEMethod))//')')
+   endif
    p%TwrShadowOnWake      = InputFileData%TwrShadowOnWake
    p%VelocityMethod       = InputFileData%VelocityMethod
    p%TreeBranchFactor     = InputFileData%TreeBranchFactor
@@ -1597,7 +1616,7 @@ subroutine WriteVTKOutputs(t, force, VTKstep, u, p, x, z, m, ErrStat, ErrMsg)
          call MKDIR(p%VTK_OutFileRoot)
       endif
       ! For plotting only
-      call PackPanelsToSegments(p, x, 1, (p%ShearModel==idShearMirror), m%nNW, m%nFW, m%Sgmt%Connct, m%Sgmt%Points, m%Sgmt%Gamma, m%Sgmt%Epsilon, nSeg, nSegP)
+      call PackPanelsToSegments(p, x, 1, (p%GEMethod==idGEImage), p%zMirror, m%nNW, m%nFW, m%Sgmt%Connct, m%Sgmt%Points, m%Sgmt%Gamma, m%Sgmt%Epsilon, nSeg, nSegP)
       do iW=1,p%nWings
          m%W(iW)%Vtot_CP = m%W(iW)%Vind_CP + m%W(iW)%Vwnd_CP - m%W(iW)%Vstr_CP
       enddo

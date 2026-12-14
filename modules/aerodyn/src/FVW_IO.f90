@@ -117,6 +117,7 @@ SUBROUTINE FVW_ReadInputFile( FileName, p, m, Inp, ErrStat, ErrMsg )
    CALL ReadCom(UnIn,FileName,                  '--- Advanced options header'        ,ErrStat2,ErrMsg2);
    if(ErrStat2==ErrID_None) then
       call WrScr(' - Reading advanced options for OLAF:')
+      p%GEMethod = idGEAuto ! default; may be overridden by the GEMethod line below
       do while(ErrStat2==ErrID_None)
          read(UnIn, '(A)', iostat=ErrStat2) sLine
          if (ErrStat2/=ErrID_None) exit
@@ -169,6 +170,9 @@ SUBROUTINE FVW_ReadInputFile( FileName, p, m, Inp, ErrStat, ErrMsg )
          elseif (IsKey(sDummy, 'ZGROUNDPUSH')) then
             read(sLine, *) p%zGroundPush
             print*,'   >>> zGroundPush        ',p%zGroundPush
+         elseif (IsKey(sDummy, 'GEMETHOD')) then
+            read(sLine, *) p%GEMethod
+            print*,'   >>> GEMethod            ',p%GEMethod
          elseif (IsKey(sDummy, 'ZGROUND')) then
             read(sLine, *) p%zGround
             print*,'   >>> zGround            ',p%zGround
@@ -233,6 +237,8 @@ SUBROUTINE FVW_ReadInputFile( FileName, p, m, Inp, ErrStat, ErrMsg )
    if (Check(p%WakeConvTol<=0.0_ReKi, 'WakeConvTol must be > 0')) return
    if (Check(p%WakeConvTurns<0.0_ReKi, 'WakeConvTurns must be >= 0')) return
    if (Check(p%zGroundPush<0.0_ReKi, 'zGroundPush must be >= 0 to keep wake vortices above the ground')) return
+   if (Check(.not.(ANY(idGEVALID==p%GEMethod)), 'Ground-effect method (GEMethod) not valid: '//trim(Num2LStr(p%GEMethod))//' (use -1, 0 or 1)')) return
+   if (Check(p%GEMethod==idGEPanel, 'GEMethod=2 (panel-based ground effect) is not implemented yet (phase 3 of E10c); use 0 or 1')) return
 
    ! At least one NW panel if FW, this shoudln't be a problem since the LL is in NW, but safety for now
    !if (Check( (Inp%nNWPanels<=0).and.(Inp%nFWPanels>0)      , 'At least one near wake panel is required if the number of far wake panel is >0')) return
@@ -265,10 +271,11 @@ CONTAINS
       ! match); that is always the real option token, because the description comes after it.
       character(len=*), intent(in) :: sUp
       character(len=*), intent(in) :: key
-      character(len=21), parameter :: keys(17) = [character(len=21) :: &
+      character(len=21), parameter :: keys(18) = [character(len=21) :: &
          'MATUREWAKECONTRACTION', 'MATUREWAKE', 'WAKECONVTOL', 'WAKECONVTURNS', 'WAKECONVDIAG', &
          'INDUCTIONATCP', 'WAKEATTE', 'DSTALLONWAKE', 'INDUCTION', 'KFROZENNWEND', 'KFROZENNWSTART', &
-         'VELOCITYMETHODLL', 'TREEBRANCHFACTORLL', 'SRCPNLFILE', 'ZGROUNDPUSH', 'ZGROUND', 'NSRCPNLUPDATE']
+         'VELOCITYMETHODLL', 'TREEBRANCHFACTORLL', 'SRCPNLFILE', 'ZGROUNDPUSH', 'ZGROUND', 'NSRCPNLUPDATE', &
+         'GEMETHOD']
       integer(IntKi) :: i, ip, ipBest, iBest
       ipBest = huge(1_IntKi); iBest = 0
       do i = 1, size(keys)
@@ -515,7 +522,7 @@ subroutine WrVTK_FVW(p, x, z, m, FileRootName, VTKcount, Twidth, bladeFrame, Hub
    !       The alternative is to call PackPanelsToSegments as was done before
    !       This would require to allocate some local SegPoints,SegConnct here.
    ! False below is to avoid writing the mirrored vorticity, this could be an option though
-   bMirror= (p%ShearModel==idShearMirror) .and. (p%VTKBlades<0) ! NOTE: temporary hack to output mirrored vorticity
+   bMirror= (p%GEMethod==idGEImage) .and. (p%VTKBlades<0) ! NOTE: temporary hack to output mirrored vorticity
    call CountSegments(p, m%nNW, m%nFW, 1, nSeg, nSegP, nSegNW)
    if (bMirror) then
       nSeg  = 2*nSeg

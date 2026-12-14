@@ -45,6 +45,12 @@ module FVW_SUBS
    integer(IntKi), parameter :: idShearNone   = 0
    integer(IntKi), parameter :: idShearMirror = 1
    integer(IntKi), parameter, dimension(2) :: idShearVALID         = (/idShearNone, idShearMirror /)
+   ! Ground-effect method (E10c)
+   integer(IntKi), parameter :: idGEAuto   = -1   ! derive from ShearModel (legacy behaviour)
+   integer(IntKi), parameter :: idGEOff    = 0    ! no image; crude clamp only
+   integer(IntKi), parameter :: idGEImage  = 1    ! image vorticity about zMirror
+   integer(IntKi), parameter :: idGEPanel  = 2    ! panel/image-surface (phase 3, not implemented)
+   integer(IntKi), parameter, dimension(4) :: idGEVALID = (/idGEAuto, idGEOff, idGEImage, idGEPanel /)
    ! Velocity calculation method
    integer(IntKi), parameter :: idVelocityBasic    = 1
    integer(IntKi), parameter :: idVelocityTreePart = 2
@@ -1169,7 +1175,7 @@ subroutine FVW_InitMiscVarsPostParam( p, m, ErrStat, ErrMsg )
    call CountSegments(p, p%nNWMax, p%nFWMax, 1, nSeg, nSegP, nSegNW)
    nCPs = CountCPs(p, p%nNWMax, p%nFWFree)
 
-   bMirror = p%ShearModel==idShearMirror ! Whether or not we mirror the vorticity wrt ground
+   bMirror = p%GEMethod==idGEImage ! Whether or not we mirror the vorticity wrt ground
    if (bMirror) then
       nSeg  = nSeg*2
       nSegP = nSegP*2
@@ -1259,11 +1265,12 @@ pure integer(IntKi) function CountCPs(p, nNW, nFWEff) result(nCPs)
 end function CountCPs
 
 
-subroutine PackPanelsToSegments(p, x, iDepthStart, bMirror, nNW, nFW, SegConnct, SegPoints, SegGamma, SegEpsilon, nSeg, nSegP)
+subroutine PackPanelsToSegments(p, x, iDepthStart, bMirror, zMirror, nNW, nFW, SegConnct, SegPoints, SegGamma, SegEpsilon, nSeg, nSegP)
    type(FVW_ParameterType),         intent(in   ) :: p       !< Parameters
    type(FVW_ContinuousStateType),   intent(in   ) :: x       !< States
    integer(IntKi),                  intent(in   ) :: iDepthStart !< Index where we start packing for NW panels
    logical,                         intent(in   ) :: bMirror !< Mirror the vorticity wrt the ground
+   real(ReKi),                      intent(in   ) :: zMirror !< Height of the mirror plane (only used when bMirror)
    integer(IntKi),                  intent(in   ) :: nNW, NFW !< Number of near/far wake panels
    integer(IntKi),dimension(:,:), intent(inout) :: SegConnct !< Segment connectivity
    real(ReKi),    dimension(:,:), intent(inout) :: SegPoints !< Segment Points
@@ -1322,8 +1329,10 @@ subroutine PackPanelsToSegments(p, x, iDepthStart, bMirror, nNW, nFW, SegConnct,
       nSegP = iHeadP-1
 
       if (bMirror) then
-         ! Mirroring the segments directly
+         ! Mirroring the segments directly about the plane z = zMirror
          ! NOTE: an alternative is to handle this in the Biot-Savart law directly...
+         ! E10c: the mirror plane used to be hard-coded at z=0, which is the free surface
+         ! for MHK turbines (rotor is WtrDpth below it) and wrong for any nonzero zGround.
          do i=1,nSeg
             iMirror = i + nSeg
             SegConnct(1:2, iMirror) =  SegConnct(1:2, i) + nSegP ! Increased point indices
@@ -1332,8 +1341,13 @@ subroutine PackPanelsToSegments(p, x, iDepthStart, bMirror, nNW, nFW, SegConnct,
          enddo
          do i=1,nSegP
             iMirror = i + nSegP
-            SegPoints(1:2, iMirror) =   SegPoints(1:2, i) ! Same x and y
-            SegPoints(3  , iMirror) = - SegPoints(3  , i) ! Mirror with respect to z=0
+            SegPoints(1:2, iMirror) =   SegPoints(1:2, i)              ! Same x and y
+            if (zMirror == 0.0_ReKi) then
+               ! Keep the legacy expression so that the default case stays bit-identical
+               SegPoints(3, iMirror) = - SegPoints(3, i)                ! Mirror about z=0
+            else
+               SegPoints(3, iMirror) = 2.0_ReKi*zMirror - SegPoints(3, i) ! Mirror about z=zMirror
+            endif
          enddo
          ! We now have double the amount of segments and points
          nSeg  = nSeg*2
@@ -1611,10 +1625,10 @@ subroutine InducedVelocitiesAll_Init(p, x, m, Sgmt, Part, Tree, Panl, ErrStat, E
    ErrStat= ErrID_None
    ErrMsg =''
 
-   bMirror = p%ShearModel==idShearMirror ! Whether or not we mirror the vorticity wrt ground
+   bMirror = p%GEMethod==idGEImage ! Whether or not we mirror the vorticity wrt ground
 
    ! --- Packing all vortex elements into a list of segments
-   call PackPanelsToSegments(p, x, 1, bMirror, m%nNW, m%nFW, Sgmt%Connct, Sgmt%Points, Sgmt%Gamma, Sgmt%Epsilon, nSeg, nSegP)
+   call PackPanelsToSegments(p, x, 1, bMirror, p%zMirror, m%nNW, m%nFW, Sgmt%Connct, Sgmt%Points, Sgmt%Gamma, Sgmt%Epsilon, nSeg, nSegP)
    Sgmt%RegFunction=p%RegFunction
    Sgmt%nAct  = nSeg
    Sgmt%nActP = nSegP
@@ -1856,10 +1870,10 @@ subroutine LiftingLineInducedVelocities(p, x, InductionAtCP, iDepthStart, m, Err
       m%W(iW)%Vind_CP = -9999._ReKi !< Safety
       m%W(iW)%Vind_LL = -9999._ReKi !< Safety
    enddo
-   bMirror = p%ShearModel==idShearMirror ! Whether or not we mirror the vorticity wrt ground
+   bMirror = p%GEMethod==idGEImage ! Whether or not we mirror the vorticity wrt ground
 
    ! --- Packing all vortex elements into a list of segments
-   call PackPanelsToSegments(p, x, iDepthStart, bMirror, m%nNW, m%nFW, m%Sgmt%Connct, m%Sgmt%Points, m%Sgmt%Gamma, m%Sgmt%Epsilon, nSeg, nSegP)
+   call PackPanelsToSegments(p, x, iDepthStart, bMirror, p%zMirror, m%nNW, m%nFW, m%Sgmt%Connct, m%Sgmt%Points, m%Sgmt%Gamma, m%Sgmt%Epsilon, nSeg, nSegP)
    m%Sgmt%RegFunction=p%RegFunction
    m%Sgmt%nAct  = nSeg
    m%Sgmt%nActP = nSegP
@@ -1998,7 +2012,8 @@ end subroutine
 !> Fake ground effect handling to prevents vortices to enter the ground
 !! For now a crude bounding is done, engineering models may follow
 !! True account of the ground effect (using mirroring or panels) should be done elsewhere
-!! This assumes that the ground is at z=0, in harmony with inflow wind
+!! The wall is at z = zMirror (= zGround, shifted by WtrDpth for MHK), in harmony with
+!! the inflow definition and with the image plane used by GEMethod=1 (E10c).
 subroutine FakeGroundEffect(p, x, m, ErrStat, ErrMsg)
    type(FVW_ParameterType),         intent(in   ) :: p       !< Parameters
    type(FVW_ContinuousStateType),   intent(inout) :: x       !< States
@@ -2010,6 +2025,7 @@ subroutine FakeGroundEffect(p, x, m, ErrStat, ErrMsg)
    integer(IntKi) :: nBelowFW
    real(ReKi) :: GROUND
    real(ReKi) :: ABOVE_GROUND
+   logical    :: bClamp
    ErrStat = ErrID_None
    ErrMsg  = ""
 
@@ -2018,6 +2034,11 @@ subroutine FakeGroundEffect(p, x, m, ErrStat, ErrMsg)
       GROUND  = GROUND - p%WtrDpth
    endif
    ABOVE_GROUND = GROUND + p%zGroundPush ! Typically 0.1m above ground
+   ! E10c arbitration: when the image-vorticity ground effect is active, the wall boundary
+   ! condition (zero normal velocity) is carried by the mirrored vortex system, which is
+   ! generated from these real nodes. Rewriting the node positions here would corrupt the
+   ! panel geometry the image depends on, so we only report and leave the coordinates alone.
+   bClamp = p%GEMethod /= idGEImage
 
    nBelow=0
    nBelowFW=0
@@ -2025,7 +2046,7 @@ subroutine FakeGroundEffect(p, x, m, ErrStat, ErrMsg)
       do iAge = 1,m%nNW+1
          do iSpan = 1,p%W(iW)%nSpan+1
             if (x%W(iW)%r_NW(3, iSpan, iAge) < GROUND) then
-               x%W(iW)%r_NW(3, iSpan, iAge) = ABOVE_GROUND ! could use m%dxdt
+               if (bClamp) x%W(iW)%r_NW(3, iSpan, iAge) = ABOVE_GROUND ! could use m%dxdt
                nBelow=nBelow+1
             endif
          enddo
@@ -2036,7 +2057,7 @@ subroutine FakeGroundEffect(p, x, m, ErrStat, ErrMsg)
          do iAge = 1,m%nFW+1
             do iSpan = 1,FWnSpan+1
                if (x%W(iW)%r_FW(3, iSpan, iAge) < GROUND) then
-                  x%W(iW)%r_FW(3, iSpan, iAge) = ABOVE_GROUND ! could use m%dxdt
+                  if (bClamp) x%W(iW)%r_FW(3, iSpan, iAge) = ABOVE_GROUND ! could use m%dxdt
                   nBelow=nBelow+1
                   nBelowFW=nBelowFW+1
                endif
@@ -2044,7 +2065,9 @@ subroutine FakeGroundEffect(p, x, m, ErrStat, ErrMsg)
          enddo
       enddo
    endif
-   if (nBelow>0) then
+   if (nBelow>0 .and. .not.bClamp) then
+      print*,'[WARN] Check the simulation, some vortices were found below the ground plane (image GE active, positions left unchanged): ',nBelow
+   elseif (nBelow>0) then
       print*,'[WARN] Check the simulation, some vortices were found below the ground: ',nBelow
    endif
    if (nBelowFW>0) then

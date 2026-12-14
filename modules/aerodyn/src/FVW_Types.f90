@@ -186,6 +186,8 @@ IMPLICIT NONE
     REAL(ReKi)  :: kFrozenNWEnd = 0.5      !< Fraction of wake induced velocity at end of frozen wake [-]
     REAL(ReKi)  :: zGround = 0.0      !< Ground height [-]
     REAL(ReKi)  :: zGroundPush = 0.1      !< Distance above ground where vortices are pushed back [-]
+    INTEGER(IntKi)  :: GEMethod = -1_IntKi      !< Ground effect method: -1=derive from ShearModel (legacy), 0=off (crude clamp only), 1=image vorticity about zMirror, 2=panel (not implemented) [-]
+    REAL(ReKi)  :: zMirror = 0.0      !< Height of the mirror plane for GEMethod=1 (zGround, shifted by WtrDpth for MHK) [m]
     INTEGER(IntKi)  :: nSrcPnlUpdate = 1      !< How often do src panel updates (in time steps of OLAF) [-]
     TYPE(T_SrcPanlParam)  :: SrcPnl      !< Source panel parameters [-]
   END TYPE FVW_ParameterType
@@ -1529,6 +1531,8 @@ subroutine FVW_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%kFrozenNWEnd = SrcParamData%kFrozenNWEnd
    DstParamData%zGround = SrcParamData%zGround
    DstParamData%zGroundPush = SrcParamData%zGroundPush
+   DstParamData%GEMethod = SrcParamData%GEMethod
+   DstParamData%zMirror = SrcParamData%zMirror
    DstParamData%nSrcPnlUpdate = SrcParamData%nSrcPnlUpdate
    call FVW_CopyT_SrcPanlParam(SrcParamData%SrcPnl, DstParamData%SrcPnl, CtrlCode, ErrStat2, ErrMsg2)
    call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
@@ -1634,6 +1638,8 @@ subroutine FVW_PackParam(RF, Indata)
    call RegPack(RF, InData%kFrozenNWEnd)
    call RegPack(RF, InData%zGround)
    call RegPack(RF, InData%zGroundPush)
+   call RegPack(RF, InData%GEMethod)
+   call RegPack(RF, InData%zMirror)
    call RegPack(RF, InData%nSrcPnlUpdate)
    call FVW_PackT_SrcPanlParam(RF, InData%SrcPnl) 
    if (RegCheckErr(RF, RoutineName)) return
@@ -1717,6 +1723,8 @@ subroutine FVW_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%kFrozenNWEnd); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%zGround); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%zGroundPush); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%GEMethod); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%zMirror); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%nSrcPnlUpdate); if (RegCheckErr(RF, RoutineName)) return
    call FVW_UnpackT_SrcPanlParam(RF, OutData%SrcPnl) ! SrcPnl 
 end subroutine
