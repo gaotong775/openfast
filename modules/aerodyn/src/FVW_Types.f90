@@ -294,6 +294,15 @@ IMPLICIT NONE
     REAL(ReKi)  :: WakeConvPrevInd = 0.0      !< Mean axial induced velocity at the previous diagnostic turn [m/s]
     INTEGER(IntKi)  :: WakeConvStableCount = 0      !< Number of consecutive turns below WakeConvTol [-]
     LOGICAL  :: WakeConvDone = .false.      !< True after wake convergence has been declared [-]
+    ! E9f: solver and wake health diagnostics
+    INTEGER(IntKi)  :: CircIterLast = 0_IntKi          !< Last circulation solver iteration count [-]
+    REAL(ReKi)      :: CircResidLast = 0.0_ReKi        !< Last circulation solver relative residual [-]
+    LOGICAL         :: CircNotConverged = .false.      !< True when the last solve reached its iteration limit [-]
+    REAL(ReKi)      :: MinEps = 1.0e9_ReKi             !< Smallest active wake regularization core radius [m]
+    REAL(ReKi)      :: MeanVind = 0.0_ReKi             !< Mean lifting-line induced velocity magnitude [m/s]
+    LOGICAL         :: WakeDistorted = .false.          !< True when active wake geometry/state is non-finite or collapsed [-]
+    LOGICAL         :: CircWarned = .false.            !< One-time circulation non-convergence warning [-]
+    LOGICAL         :: WakeWarned = .false.            !< One-time wake distortion warning [-]
   END TYPE FVW_MiscVarType
 ! =======================
 ! =========  Rot_InputType  =======
@@ -3043,6 +3052,14 @@ subroutine FVW_CopyMisc(SrcMiscData, DstMiscData, CtrlCode, ErrStat, ErrMsg)
    DstMiscData%WakeConvPrevInd = SrcMiscData%WakeConvPrevInd
    DstMiscData%WakeConvStableCount = SrcMiscData%WakeConvStableCount
    DstMiscData%WakeConvDone = SrcMiscData%WakeConvDone
+   DstMiscData%CircIterLast = SrcMiscData%CircIterLast
+   DstMiscData%CircResidLast = SrcMiscData%CircResidLast
+   DstMiscData%CircNotConverged = SrcMiscData%CircNotConverged
+   DstMiscData%MinEps = SrcMiscData%MinEps
+   DstMiscData%MeanVind = SrcMiscData%MeanVind
+   DstMiscData%WakeDistorted = SrcMiscData%WakeDistorted
+   DstMiscData%CircWarned = SrcMiscData%CircWarned
+   DstMiscData%WakeWarned = SrcMiscData%WakeWarned
 end subroutine
 
 subroutine FVW_DestroyMisc(MiscData, ErrStat, ErrMsg)
@@ -3148,6 +3165,14 @@ subroutine FVW_PackMisc(RF, Indata)
    call RegPack(RF, InData%WakeConvPrevInd)
    call RegPack(RF, InData%WakeConvStableCount)
    call RegPack(RF, InData%WakeConvDone)
+   call RegPack(RF, InData%CircIterLast)
+   call RegPack(RF, InData%CircResidLast)
+   call RegPack(RF, InData%CircNotConverged)
+   call RegPack(RF, InData%MinEps)
+   call RegPack(RF, InData%MeanVind)
+   call RegPack(RF, InData%WakeDistorted)
+   call RegPack(RF, InData%CircWarned)
+   call RegPack(RF, InData%WakeWarned)
    if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
@@ -3212,6 +3237,14 @@ subroutine FVW_UnPackMisc(RF, OutData)
    call RegUnpack(RF, OutData%WakeConvPrevInd); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%WakeConvStableCount); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%WakeConvDone); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%CircIterLast); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%CircResidLast); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%CircNotConverged); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%MinEps); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%MeanVind); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%WakeDistorted); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%CircWarned); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%WakeWarned); if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
 subroutine FVW_CopyRot_InputType(SrcRot_InputTypeData, DstRot_InputTypeData, CtrlCode, ErrStat, ErrMsg)

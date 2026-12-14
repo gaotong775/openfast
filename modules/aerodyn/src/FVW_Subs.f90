@@ -967,6 +967,8 @@ subroutine FVW_WakeConvergence(t, u, p, m)
    type(FVW_MiscVarType),           intent(inout) :: m
    integer(IntKi) :: iR, iB, iW, iSpan, nSpan, nCount, nStableReq
    real(ReKi) :: hub(3), axis(3), omega, omegaAbs, turns, indSum, indMean, rel
+   real(ReKi) :: retainedTurns, freeRatio
+   integer(IntKi) :: nFree, nMax
    logical :: ok
    if (.not. (p%WakeConvDiag .or. p%MatureWake > 0)) return
    if (m%WakeConvDone) return
@@ -977,6 +979,11 @@ subroutine FVW_WakeConvergence(t, u, p, m)
    enddo
    if (omegaAbs < 1.0e-6_ReKi) return
    turns = real(t*real(omegaAbs,DbKi)/TwoPi_D, ReKi)
+   nFree = p%nNWFree + p%nFWFree
+   nMax = p%nNWMax + p%nFWMax
+   freeRatio = 0.0_ReKi
+   if (nMax > 0) freeRatio = real(nFree, ReKi)/real(nMax, ReKi)
+   retainedTurns = real(m%nNW+m%nFW, ReKi)*real(p%DTfvw, ReKi)*omegaAbs/TwoPi_D
    if (turns < m%WakeConvLastTurn + 1.0_ReKi) return
    indSum = 0.0_ReKi
    nCount = 0
@@ -1000,7 +1007,8 @@ subroutine FVW_WakeConvergence(t, u, p, m)
    if (m%WakeConvLastTurn >= 0.0_ReKi) then
       rel = abs(indMean-m%WakeConvPrevInd)/max(abs(m%WakeConvPrevInd),1.0e-6_ReKi)
       call WrScr('[INFO] OLAF wake convergence: turns='//trim(Num2LStr(turns))// &
-                 ', mean axial induction='//trim(Num2LStr(indMean))//' m/s, rel='//trim(Num2LStr(rel)))
+                 ', mean axial induction='//trim(Num2LStr(indMean))//' m/s, rel='//trim(Num2LStr(rel))// &
+                 ', retained turns='//trim(Num2LStr(retainedTurns))//', free rollup ratio='//trim(Num2LStr(freeRatio)))
       if (rel < p%WakeConvTol) then
          m%WakeConvStableCount = m%WakeConvStableCount + 1
       else
@@ -1008,7 +1016,8 @@ subroutine FVW_WakeConvergence(t, u, p, m)
       endif
    else
       call WrScr('[INFO] OLAF wake convergence: first sample, turns='//trim(Num2LStr(turns))// &
-                 ', mean axial induction='//trim(Num2LStr(indMean))//' m/s')
+                 ', mean axial induction='//trim(Num2LStr(indMean))//' m/s, retained turns='//trim(Num2LStr(retainedTurns))// &
+                 ', free rollup ratio='//trim(Num2LStr(freeRatio)))
    endif
    nStableReq = max(0, nint(p%WakeConvTurns))
    if (m%WakeConvStableCount >= nStableReq) then
@@ -1018,6 +1027,128 @@ subroutine FVW_WakeConvergence(t, u, p, m)
    m%WakeConvPrevInd = indMean
    m%WakeConvLastTurn = turns
 end subroutine FVW_WakeConvergence
+
+!> E9f: check active wake geometry/core/state for non-finite values and collapsed panels.
+!! This is a lightweight proxy for node distortion/crossing; full 3-D panel intersection
+!! detection remains a follow-up.
+subroutine FVW_WakeHealthCheck(p, x, m)
+   type(FVW_ParameterType),         intent(in   ) :: p
+   type(FVW_ContinuousStateType),   intent(in   ) :: x
+   type(FVW_MiscVarType),           intent(inout) :: m
+   integer(IntKi) :: iW, iS, iA, nSpan, nVind
+   real(ReKi) :: v(3), P1(3), P2(3), P3(3), P4(3), edge, minEdge, minEps, meanVind, normV
+   logical :: distorted, bActive
+   real(ReKi), parameter :: EDGE_MIN = 1.0e-6_ReKi
+   real(ReKi), parameter :: STATE_BOUND = 1.0e30_ReKi
+
+   m%MinEps = 1.0e9_ReKi
+   m%MeanVind = 0.0_ReKi
+   m%WakeDistorted = .false.
+   minEdge = 1.0e9_ReKi
+   meanVind = 0.0_ReKi
+   nVind = 0
+   distorted = .false.
+   bActive = (m%nNW + m%nFW) > 0
+   if (.not. bActive) return
+
+   do iW = 1, p%nWings
+      nSpan = p%W(iW)%nSpan
+      if (.not. allocated(x%W(iW)%r_NW)) cycle
+
+      do iS = 1, nSpan+1
+         do iA = 1, m%nNW+1
+            v = x%W(iW)%r_NW(:,iS,iA)
+            if (.not. all(abs(v) <= STATE_BOUND)) distorted = .true.
+         enddo
+      enddo
+      do iS = 1, nSpan
+         do iA = 1, m%nNW+1
+            P1 = x%W(iW)%r_NW(:,iS,iA)
+            P2 = x%W(iW)%r_NW(:,iS+1,iA)
+            if (any(abs(P1) > 1.0e-9_ReKi) .and. any(abs(P2) > 1.0e-9_ReKi)) then
+               edge = sqrt(dot_product(P2-P1, P2-P1))
+               minEdge = min(minEdge, edge)
+            endif
+         enddo
+      enddo
+      do iS = 1, nSpan+1
+         do iA = 1, m%nNW
+            P1 = x%W(iW)%r_NW(:,iS,iA)
+            P2 = x%W(iW)%r_NW(:,iS,iA+1)
+            if (any(abs(P1) > 1.0e-9_ReKi) .and. any(abs(P2) > 1.0e-9_ReKi)) then
+               edge = sqrt(dot_product(P2-P1, P2-P1))
+               minEdge = min(minEdge, edge)
+            endif
+         enddo
+      enddo
+
+      do iA = 1, m%nFW+1
+         P1 = x%W(iW)%r_FW(:,1,iA)
+         P2 = x%W(iW)%r_FW(:,2,iA)
+         if (.not. all(abs(P1) <= STATE_BOUND) .or. .not. all(abs(P2) <= STATE_BOUND)) distorted = .true.
+         if (any(abs(P1) > 1.0e-9_ReKi) .and. any(abs(P2) > 1.0e-9_ReKi)) then
+            edge = sqrt(dot_product(P2-P1, P2-P1))
+            minEdge = min(minEdge, edge)
+         endif
+      enddo
+      do iA = 1, m%nFW
+         P1 = x%W(iW)%r_FW(:,1,iA)
+         P2 = x%W(iW)%r_FW(:,1,iA+1)
+         if (any(abs(P1) > 1.0e-9_ReKi) .and. any(abs(P2) > 1.0e-9_ReKi)) then
+            edge = sqrt(dot_product(P2-P1, P2-P1))
+            minEdge = min(minEdge, edge)
+         endif
+      enddo
+
+      do iS = 1, nSpan
+         do iA = 1, m%nNW
+            P1 = x%W(iW)%r_NW(:,iS,iA)
+            P2 = x%W(iW)%r_NW(:,iS+1,iA)
+            P3 = x%W(iW)%r_NW(:,iS,iA+1)
+            P4 = x%W(iW)%r_NW(:,iS+1,iA+1)
+            if (any(abs(P1) > 1.0e-9_ReKi) .and. any(abs(P2) > 1.0e-9_ReKi) .and. &
+                any(abs(P3) > 1.0e-9_ReKi) .and. any(abs(P4) > 1.0e-9_ReKi)) then
+               minEps = min(minEps, x%W(iW)%Eps_NW(1,iS,iA))
+            endif
+         enddo
+      enddo
+      do iA = 1, m%nFW
+         P1 = x%W(iW)%r_FW(:,1,iA)
+         P2 = x%W(iW)%r_FW(:,2,iA)
+         P3 = x%W(iW)%r_FW(:,1,iA+1)
+         P4 = x%W(iW)%r_FW(:,2,iA+1)
+         if (any(abs(P1) > 1.0e-9_ReKi) .and. any(abs(P2) > 1.0e-9_ReKi) .and. &
+             any(abs(P3) > 1.0e-9_ReKi) .and. any(abs(P4) > 1.0e-9_ReKi)) then
+            minEps = min(minEps, x%W(iW)%Eps_FW(1,1,iA))
+         endif
+      enddo
+
+      do iS = 1, nSpan
+         v = m%W(iW)%Vind_CP(:,iS)
+         if (all(abs(v) <= STATE_BOUND)) then
+            normV = sqrt(dot_product(v,v))
+            meanVind = meanVind + normV
+            nVind = nVind + 1
+         else
+            distorted = .true.
+         endif
+      enddo
+   enddo
+
+   if (nVind > 0) meanVind = meanVind/real(nVind, ReKi)
+   m%MeanVind = meanVind
+   m%MinEps = minEps
+   ! NOTE: core-radius state inspection is reported in the message below, but the
+   ! stored tip/root hacks and inactive slices are not yet a reliable alarm basis.
+   if (minEdge < EDGE_MIN) distorted = .true.
+   m%WakeDistorted = distorted
+
+   if (distorted .and. .not. m%WakeWarned) then
+      call WrScr('[WARN] OLAF wake geometry/core is unhealthy: min panel edge='//trim(Num2LStr(minEdge))// &
+                 ' m, min core='//trim(Num2LStr(minEps))//' m, mean induced velocity='//trim(Num2LStr(meanVind))//' m/s.')
+      m%WakeWarned = .true.
+   endif
+end subroutine FVW_WakeHealthCheck
 
 subroutine FVW_InitMiscVarsPostParam( p, m, ErrStat, ErrMsg )
    type(FVW_ParameterType),         intent(in   )  :: p              !< Parameters

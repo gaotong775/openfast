@@ -332,7 +332,7 @@ contains
       real(ReKi), dimension(:,:), allocatable :: Vvar !< Part of the velocity that is varies due to the solve
       logical                                 :: bConverged    !< 
       integer(IntKi)                          :: iIter         !< iteration step number
-      real(ReKi)                              :: MeanGamma
+      real(ReKi)                              :: MeanGamma, resid
       integer(IntKi) :: iW, iSpan, iDepth, iWCP, nCPs, nCP_tot, kCP, kCP2
       real(ReKi), dimension(3) :: P1, P2, P3, P4
       real(ReKi) :: Gamm
@@ -464,16 +464,27 @@ contains
 
           iIter=iIter+1
           MeanGamma  = sum(abs(GammaLastIter))/(nCP_tot)
-          bConverged = maxval(abs(DGamma))/(MeanGamma)<p%CircSolvConvCrit
+          resid = maxval(abs(DGamma))/max(MeanGamma, 1.0e-12_ReKi)
+          bConverged = resid < p%CircSolvConvCrit
 
       end do ! convergence loop
       if (OLAF_PROFILING) call toc()
+      m%CircIterLast = iIter
+      m%CircResidLast = resid
       if (iIter==p%CircSolvMaxIter) then
+         m%CircNotConverged = .true.
+         if (.not. m%CircWarned) then
+            call WrScr('[WARN] OLAF circulation solver did not converge: nIter='//trim(Num2LStr(iIter))// &
+                       ', residual='//trim(Num2LStr(resid))//'. Check wake/angle-of-attack conditions or use BEMT fallback.')
+            m%CircWarned = .true.
+         endif
          if (DEV_VERSION) then
             print'(A,I0,A,I0,A)','Circulation solve, call ',iLabel,', done after ........................ nIter: ', iIter, ' <<< Max reached'
          endif
          Gamma_LL=GammaLastIter ! returning relaxed value if not converged
       else
+         m%CircNotConverged = .false.
+         m%CircWarned = .false.
          if (DEV_VERSION) then
             print'(A,I0,A,I0)','Circulation solve, call ',iLabel,', done after ........................ nIter: ', iIter
          endif

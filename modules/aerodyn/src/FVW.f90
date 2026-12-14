@@ -1528,6 +1528,7 @@ subroutine FVW_CalcOutput(t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg)
    call CalcOutputForAD(u,p,x,y,m, ErrStat2, ErrMsg2)
    call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
    call FVW_WakeConvergence(t, u, p, m)
+   call FVW_WakeHealthCheck(p, x, m)
  
    ! --- Source Panels: Compute velocity, pressure, loads on the source panels
    if (p%SrcPnl%n>0) then
