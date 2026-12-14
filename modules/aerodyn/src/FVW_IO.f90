@@ -214,6 +214,10 @@ SUBROUTINE FVW_ReadInputFile( FileName, p, m, Inp, ErrStat, ErrMsg )
    if (Check( Inp%nFWPanelsFree<0 , 'Number of free far wake panels must be >=0')) return
    if (Check( Inp%nFWPanelsFree>Inp%nFWPanels , 'Number of free far wake panels must be <=Number of far wake panels')) return
 
+   if (Check(Inp%CircSolvConvCrit<=0.0_ReKi , 'Circulation solving convergence criterion (CircSolvConvCrit) must be > 0')) return
+   if (Check(Inp%CircSolvRelaxation<=0.0_ReKi .or. Inp%CircSolvRelaxation>=1.0_ReKi, 'Circulation solving relaxation (CircSolvRelaxation) must be in (0,1)')) return
+   if (Inp%CircSolvRelaxation>0.5_ReKi) call WrScr('WARNING: OLAF CircSolvRelaxation > 0.5; this may diverge at high loading (default 0.1).')
+   if (Check(Inp%CircSolvMaxIter<1           , 'Circulation solving maximum iterations (CircSolvMaxIter) must be >= 1')) return
    if (Check(Inp%WakeRegParam<0             , 'Wake regularization parameter (WakeRegParam) should be positive')) return
    if (Check(Inp%WingRegParam<0             , 'Wing regularization parameter (WakeRegParam) should be positive')) return
    if (Check(Inp%CoreSpreadEddyVisc<0       , 'Core spreading eddy viscosity (CoreSpreadEddyVisc) should be positive')) return

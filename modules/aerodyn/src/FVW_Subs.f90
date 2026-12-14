@@ -1268,8 +1268,10 @@ subroutine FVW_InitRegularization(x, p, m, ErrStat, ErrMsg)
       if (p%RegDeterMethod==idRegDeterConstant) then
          ! Constant reg param throughout the wake
          if (p%WakeRegMethod==idRegAge) then ! NOTE: age method implies a division by rc
-            p%WingRegParam=max(0.01_ReKi, p%WingRegParam)
-            p%WakeRegParam=max(0.01_ReKi, p%WakeRegParam)
+            ! E9d: only guard against a zero/negative core; do not silently raise a user-provided
+            ! small core (e.g. 1 mm) to 1 cm, which produced a 10x load jump at t=0.
+            p%WingRegParam=max(1.0e-4_ReKi, p%WingRegParam)
+            p%WakeRegParam=max(1.0e-4_ReKi, p%WakeRegParam)
          endif
 
          ! Set reg param on wing and first NW
@@ -1325,6 +1327,10 @@ subroutine FVW_InitRegularization(x, p, m, ErrStat, ErrMsg)
          ErrStat = ErrID_Fatal
          ErrMsg ='Regularization determination method not implemented'
       endif
+
+      ! E9d: keep a finite core radius so the Biot-Savart kernel cannot become singular
+      x%W(iW)%Eps_NW = max(x%W(iW)%Eps_NW, 1.0e-4_ReKi)
+      x%W(iW)%Eps_FW = max(x%W(iW)%Eps_FW, 1.0e-4_ReKi)
 
       if (iW==1) then
       call WrScr(' - OLAF regularization parameters (for wing 1):')
