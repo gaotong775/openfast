@@ -753,6 +753,62 @@ contains
       endsubroutine 
    endsubroutine Test_LatticeToSegment
 
+   !> Test basic ground clamping: nodes below the ground are lifted to the push height,
+   !! while nodes above the ground are unchanged. This checks E9g crude avoidance only;
+   !! mirrored/panel ground effect is not modeled here.
+   subroutine Test_GroundAvoidance(errStat, errMsg)
+      type(FVW_ParameterType)       :: p
+      type(FVW_ContinuousStateType) :: x
+      type(FVW_MiscVarType)         :: m
+      integer(IntKi)      :: errStat, errStat2
+      character(errMsgLen) :: errMsg, errMsg2
+      real(ReKi) :: ground, aboveGround
+      errStat = ErrID_None
+      errMsg  = ""
+
+      p%nWings   = 1
+      p%nNWMax   = 1
+      p%nFWMax   = 1
+      p%MHK      = MHK_None
+      p%WtrDpth  = 0.0_ReKi
+      p%zGround  = 0.0_ReKi
+      p%zGroundPush = 0.1_ReKi
+      allocate(p%W(1))
+      p%W(1)%nSpan = 1
+      call FVW_InitStates(x, p, errStat2, errMsg2)
+      if (errStat2 >= AbortErrLev) then
+         call SetErrStat(errStat2, errMsg2, errStat, errMsg, 'Test_GroundAvoidance')
+         return
+      end if
+
+      m%nNW = 1
+      m%nFW = 1
+      x%W(1)%r_NW(1:3,1,1) = [0.0_ReKi, 0.0_ReKi, -1.0_ReKi]
+      x%W(1)%r_NW(1:3,2,2) = [0.0_ReKi, 0.0_ReKi,  0.5_ReKi]
+      x%W(1)%r_FW(1:3,1,1) = [0.0_ReKi, 0.0_ReKi, -2.0_ReKi]
+      call FakeGroundEffect(p, x, m, errStat2, errMsg2)
+      if (errStat2 >= AbortErrLev) then
+         call SetErrStat(errStat2, errMsg2, errStat, errMsg, 'Test_GroundAvoidance')
+         return
+      end if
+
+      ground     = 1.0e-4_ReKi + p%zGround
+      aboveGround = ground + p%zGroundPush
+      if (x%W(1)%r_NW(3,1,1) < ground .or. x%W(1)%r_NW(3,1,1) < aboveGround - 1.0e-7_ReKi) then
+         call test_fail('Near-wake below-ground node was not lifted to zGroundPush', errStat, errMsg)
+         return
+      end if
+      if (abs(x%W(1)%r_NW(3,2,2)-0.5_ReKi) > 1.0e-7_ReKi) then
+         call test_fail('Near-wake above-ground node was moved', errStat, errMsg)
+         return
+      end if
+      if (x%W(1)%r_FW(3,1,1) < ground) then
+         call test_fail('Far-wake below-ground node remains below ground', errStat, errMsg)
+         return
+      end if
+      call test_success('Ground clamping lifts below-ground NW/FW nodes and leaves above-ground nodes unchanged', errStat, errMsg)
+   end subroutine Test_GroundAvoidance
+
    !> Test Wake Induced velocity calcualtion when using nNWMax or nNWFree
    !! A dummy helical wake is created. The induced velocity is computed on 
    !! either the full wake, or just the "free" wake (which should be way faster)
@@ -951,6 +1007,7 @@ contains
       call Test_BiotSavart_PartTree      (errStat2,errMsg2); call SetErrStat(errStat2, errMsg2, errStat, errMsg, 'FVW_RunTests')
       call Test_SegmentsToPart           (errStat2,errMsg2); call SetErrStat(errStat2, errMsg2, errStat, errMsg, 'FVW_RunTests')
       call FVW_Test_WakeInducedVelocities(errStat2,errMsg2); call SetErrStat(errStat2, errMsg2, errStat, errMsg, 'FVW_RunTests')
+      call Test_GroundAvoidance(errStat2,errMsg2); call SetErrStat(errStat2, errMsg2, errStat, errMsg, 'FVW_RunTests')
    contains
       logical function Failed()
          call SetErrStat(errStat2, errMsg2, errStat, errMsg, 'FVW_RunTests')

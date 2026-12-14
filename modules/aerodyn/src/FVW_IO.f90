@@ -232,6 +232,7 @@ SUBROUTINE FVW_ReadInputFile( FileName, p, m, Inp, ErrStat, ErrMsg )
    if (Check(abs(p%MatureWakeContraction)>0.8_ReKi, 'MatureWakeContraction must be in [-0.8, 0.8]')) return
    if (Check(p%WakeConvTol<=0.0_ReKi, 'WakeConvTol must be > 0')) return
    if (Check(p%WakeConvTurns<0.0_ReKi, 'WakeConvTurns must be >= 0')) return
+   if (Check(p%zGroundPush<0.0_ReKi, 'zGroundPush must be >= 0 to keep wake vortices above the ground')) return
 
    ! At least one NW panel if FW, this shoudln't be a problem since the LL is in NW, but safety for now
    !if (Check( (Inp%nNWPanels<=0).and.(Inp%nFWPanels>0)      , 'At least one near wake panel is required if the number of far wake panel is >0')) return
