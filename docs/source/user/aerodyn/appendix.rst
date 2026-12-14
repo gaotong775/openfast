@@ -66,9 +66,23 @@ The names in the Excel file are grouped by meaning, but can be ordered in the OU
 Some examples of regular outputs are given below (see :download:`OutListParameters.xlsx <../../../OtherSupporting/OutListParameters.xlsx>` for an exhaustive list):
 
 
-   -  `RtAeroCp` : aerodynamic power coefficient. 
-
-
+   -  `RtAeroCt` : rotor thrust coefficient.  In forward flight it is
+      :math:`C_T=T/(\frac{1}{2}\rho A V_x^2)`; in the near-hover branch
+      (:math:`|V_x|/(|\Omega|R)` below the internal threshold) it uses the
+      tip-speed scale :math:`C_T=T/(\rho A V_{\rm tip}^2)` with
+      :math:`V_{\rm tip}=|\Omega|R`.
+   -  `RtAeroCq` : rotor torque coefficient,
+      :math:`C_Q=Q/(\frac{1}{2}\rho A V_x^2 R)` in forward flight and
+      :math:`C_Q=Q/(\rho A V_{\rm tip}^2 R)` near hover.
+   -  `RtAeroCp` : aerodynamic power coefficient,
+      :math:`C_P=P/(\frac{1}{2}\rho A V_x^3)` in forward flight and
+      :math:`C_P=P/(\rho A V_{\rm tip}^3)` near hover.  The sign follows
+      the signed rotor-speed/torque convention.
+   -  `RtAeroVi` : hover momentum-theory induced velocity,
+      :math:`v_i=\sqrt{|T|/(2\rho A)}` (m/s); zero in forward flight.
+   -  `RtAeroFM` : hover figure of merit,
+      :math:`F_M=|T|^{3/2}/(\sqrt{2\rho A}|P|)`; zero in forward flight or
+      when :math:`|P|` is numerically zero.
    - :math:`B \alpha N \beta`, refers to output node :math:`\beta` of blade :math:`\alpha`, where :math:`\alpha` is a number in the range [1,3] and :math:`\beta` is a number in the range [1,9], corresponding to entry :math:`\beta` in the :math:`\textit{BlOutNd}` list.
 
    - :math:`\textit{TwN}\beta` refers to output node :math:`\beta` of the tower and is in the range [1,9], corresponding to entry :math:`\beta` in the :math:`\textit{TwOutNd}` list. 

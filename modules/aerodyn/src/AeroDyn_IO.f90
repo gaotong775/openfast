@@ -168,7 +168,7 @@ SUBROUTINE Calc_WriteOutput( p, p_AD, u, RotInflow, x, m, m_AD, y, OtherState, x
    REAL(ReKi)                                   :: moment(3)
    REAL(ReKi)                                   :: denom, rmax, omega
    REAL(ReKi)                                   :: vtip, lambda
-   LOGICAL                                      :: isHover
+   LOGICAL                                      :: isHover, rotorAtRest
    ! E6: near-hover advance-ratio (mu = |V_dot_x|/(|omega| rmax)) threshold. Below this
    ! the rotor is thrusting primarily by rotation; coefficients are normalized on the
    ! tip-speed scale instead of the forward-flight dynamic-pressure scale.
@@ -449,8 +449,14 @@ CONTAINS
       ! mu ~ 6e-4) into the forward-flight branch and amplified Ct/Cq/Cp through the
       ! vanishing V_x^2 dynamic-pressure scale.
       vtip = abs(omega)*rmax
+      rotorAtRest = ( vtip <= 1.0e-6_ReKi )
       isHover = .FALSE.
       IF ( p%NumBlades == 0 ) THEN
+         isHover = .TRUE.
+      ELSE IF ( rotorAtRest ) THEN
+         ! E6: at zero tip speed the tip-speed normalization is undefined; treat the
+         ! rotor as the hover/rest branch and emit zeros rather than an ill-scaled
+         ! forward-flight coefficient.  The induced-velocity lag at startup is E8.
          isHover = .TRUE.
       ELSE IF ( abs(m%V_dot_x) < 0.04_ReKi ) THEN
          isHover = .TRUE.                                   ! legacy numerical near-zero guard
@@ -461,22 +467,24 @@ CONTAINS
 
       IF ( isHover ) THEN
          ! E6: hover / near-zero inflow branch. The forward-flight dynamic-pressure scale (V_x) vanishes, so
-         ! normalize rotor thrust/torque by the tip-speed scale  rho*A*(omega*rmax)^2 instead of forcing zero.
-         ! Cp is left zero (hover power coefficient not meaningful); figure of merit and induced velocity are
-         ! evaluated from the rotor thrust / power / vi (post-process or dedicated hover channels, see E6 note).
+         ! normalize rotor thrust/torque/power by the tip-speed scale instead of forcing zero:
+         !   Ct = T /(rho A Vtip^2),  Cq = Q /(rho A Vtip^2 R),  Cp = P /(rho A Vtip^3)
+         ! with Vtip = |omega| R.  The signs of Q/P follow the signed rotor convention.  Use
+         ! |omega| in the guard so a mirrored (negative-omega) rotor gets the same treatment.
          denom = p%AirDens * m%AllOuts( RtArea ) * ( omega*rmax )**2
-         if ( omega*rmax > 1.0e-6_ReKi .and. m%AllOuts(RtArea) > 1.0e-6_ReKi ) then
+         if ( .not. rotorAtRest .and. m%AllOuts(RtArea) > 1.0e-6_ReKi ) then
             m%AllOuts( RtAeroCt ) = m%AllOuts( RtAeroFxh ) / denom
             m%AllOuts( RtAeroCq ) = m%AllOuts( RtAeroMxh ) / ( denom*rmax )
+            m%AllOuts( RtAeroCp ) = m%AllOuts( RtAeroPwr ) / ( denom*vtip )
          else
             m%AllOuts( RtAeroCt ) = 0.0_ReKi
             m%AllOuts( RtAeroCq ) = 0.0_ReKi
+            m%AllOuts( RtAeroCp ) = 0.0_ReKi
          end if
-         m%AllOuts( RtAeroCp ) = 0.0_ReKi
 
          ! E6: hover momentum-theory induced velocity and figure of merit.
          ! vi = sqrt(|T|/(2 rho A));  FM = |T|^(3/2)/(sqrt(2 rho A)|P|)  (P ~ 0 => FM = 0).
-         if ( m%AllOuts(RtArea) > 1.0e-6_ReKi .and. p%AirDens > 1.0e-6_ReKi ) then
+         if ( .not. rotorAtRest .and. m%AllOuts(RtArea) > 1.0e-6_ReKi .and. p%AirDens > 1.0e-6_ReKi ) then
             m%AllOuts( RtAeroVi ) = sqrt( abs(m%AllOuts(RtAeroFxh)) / (2.0_ReKi*p%AirDens*m%AllOuts(RtArea)) )
             if ( abs(m%AllOuts(RtAeroPwr)) > 1.0e-6_ReKi ) then
                m%AllOuts( RtAeroFM ) = abs(m%AllOuts(RtAeroFxh))**1.5_ReKi / &
