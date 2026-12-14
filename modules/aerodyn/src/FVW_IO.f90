@@ -124,55 +124,55 @@ SUBROUTINE FVW_ReadInputFile( FileName, p, m, Inp, ErrStat, ErrMsg )
          call Conv2UC(sDummy)  ! to uppercase
          if (index(sDummy, '!') == 1 .or. index(sDummy, '=') == 1 .or. index(sDummy, '#') == 1) then
             ! pass comment lines
-         elseif (index(sDummy, 'MATUREWAKECONTRACTION')>1) then
+         elseif (IsKey(sDummy, 'MATUREWAKECONTRACTION')) then
             read(sLine, *) p%MatureWakeContraction
             print*,'   >>> MatureWakeContraction ',p%MatureWakeContraction
-         elseif (index(sDummy, 'MATUREWAKE')>1) then
+         elseif (IsKey(sDummy, 'MATUREWAKE')) then
             read(sLine, *) p%MatureWake
             print*,'   >>> MatureWake         ',p%MatureWake
-         elseif (index(sDummy, 'WAKECONVTOL')>1) then
+         elseif (IsKey(sDummy, 'WAKECONVTOL')) then
             read(sLine, *) p%WakeConvTol
             print*,'   >>> WakeConvTol        ',p%WakeConvTol
-         elseif (index(sDummy, 'WAKECONVTURNS')>1) then
+         elseif (IsKey(sDummy, 'WAKECONVTURNS')) then
             read(sLine, *) p%WakeConvTurns
             print*,'   >>> WakeConvTurns      ',p%WakeConvTurns
-         elseif (index(sDummy, 'WAKECONVDIAG')>1) then
+         elseif (IsKey(sDummy, 'WAKECONVDIAG')) then
             read(sLine, '(L1)') p%WakeConvDiag
             print*,'   >>> WakeConvDiag       ',p%WakeConvDiag
-         elseif (index(sDummy, 'INDUCTIONATCP')>1) then
+         elseif (IsKey(sDummy, 'INDUCTIONATCP')) then
             read(sLine, '(L1)') p%InductionAtCP
             print*,'   >>> InductionAtCP      ',p%InductionAtCP
-         elseif (index(sDummy, 'WAKEATTE')>1) then
+         elseif (IsKey(sDummy, 'WAKEATTE')) then
             read(sLine, '(L1)') p%WakeAtTE
             print*,'   >>> WakeAtTE           ',p%WakeAtTE
-         elseif (index(sDummy, 'DSTALLONWAKE')>1) then
+         elseif (IsKey(sDummy, 'DSTALLONWAKE')) then
             read(sLine, '(L1)') p%DStallOnWake
             print*,'   >>> DStallOnWake       ',p%DStallOnWake
-         elseif (index(sDummy, 'INDUCTION')>1) then
+         elseif (IsKey(sDummy, 'INDUCTION')) then
             read(sLine, '(L1)') p%Induction
             print*,'   >>> Induction          ',p%Induction
-         elseif (index(sDummy, 'KFROZENNWEND')>1) then
+         elseif (IsKey(sDummy, 'KFROZENNWEND')) then
             read(sLine, *) p%kFrozenNWEnd
             print*,'   >>> kFrozenNWEnd       ',p%kFrozenNWEnd
-         elseif (index(sDummy, 'KFROZENNWSTART')>1) then
+         elseif (IsKey(sDummy, 'KFROZENNWSTART')) then
             read(sLine, *) p%kFrozenNWStart
             print*,'   >>> kFrozenNWStart     ',p%kFrozenNWStart
-         elseif (index(sDummy, 'VELOCITYMETHODLL')>1) then
+         elseif (IsKey(sDummy, 'VELOCITYMETHODLL')) then
             read(sLine, *) Inp%VelocityMethod(2)
             print*,'   >>> VelocityMethod     ',Inp%VelocityMethod
-         elseif (index(sDummy, 'TREEBRANCHFACTORLL')>1) then
+         elseif (IsKey(sDummy, 'TREEBRANCHFACTORLL')) then
             read(sLine, *) Inp%TreeBranchFactor(2)
             print*,'   >>> TreeBranchFactor   ',Inp%TreeBranchFactor
-         elseif (index(sDummy, 'SRCPNLFILE')>1) then
+         elseif (IsKey(sDummy, 'SRCPNLFILE')) then
             read(sLine, *) Inp%SrcPnlFile
             print*,'   >>> SrcPnlFile         ',trim(Inp%SrcPnlFile)
-         elseif (index(sDummy, 'ZGROUNDPUSH')>1) then
+         elseif (IsKey(sDummy, 'ZGROUNDPUSH')) then
             read(sLine, *) p%zGroundPush
             print*,'   >>> zGroundPush        ',p%zGroundPush
-         elseif (index(sDummy, 'ZGROUND')>1) then
+         elseif (IsKey(sDummy, 'ZGROUND')) then
             read(sLine, *) p%zGround
             print*,'   >>> zGround            ',p%zGround
-         elseif (index(sDummy, 'NSRCPNLUPDATE')>1) then
+         elseif (IsKey(sDummy, 'NSRCPNLUPDATE')) then
             read(sLine, *) p%nSrcPnlUpdate
             print*,'   >>> nSrcPnlUpdate      ',p%nSrcPnlUpdate
          else
@@ -254,6 +254,36 @@ CONTAINS
          call CleanUp()
       endif
    end function Check
+
+   logical function IsKey(sUp, key)
+      ! Returns true if `key` is the option keyword of this line. A line reads
+      !   <value> <Keyword> - description
+      ! and the description may legitimately mention OTHER keywords (e.g. the WakeConvTurns
+      ! description refers to WakeConvTol). Matching on `index()>1` alone therefore picks the
+      ! wrong option whenever a description mentions a keyword tested earlier in the chain.
+      ! We instead take the keyword that occurs earliest in the line (ties broken by longest
+      ! match); that is always the real option token, because the description comes after it.
+      character(len=*), intent(in) :: sUp
+      character(len=*), intent(in) :: key
+      character(len=21), parameter :: keys(17) = [character(len=21) :: &
+         'MATUREWAKECONTRACTION', 'MATUREWAKE', 'WAKECONVTOL', 'WAKECONVTURNS', 'WAKECONVDIAG', &
+         'INDUCTIONATCP', 'WAKEATTE', 'DSTALLONWAKE', 'INDUCTION', 'KFROZENNWEND', 'KFROZENNWSTART', &
+         'VELOCITYMETHODLL', 'TREEBRANCHFACTORLL', 'SRCPNLFILE', 'ZGROUNDPUSH', 'ZGROUND', 'NSRCPNLUPDATE']
+      integer(IntKi) :: i, ip, ipBest, iBest
+      ipBest = huge(1_IntKi); iBest = 0
+      do i = 1, size(keys)
+         ip = index(sUp, trim(keys(i)))
+         if (ip > 1) then
+            if (ip < ipBest) then
+               ipBest = ip; iBest = i
+            elseif (ip == ipBest) then
+               if (len_trim(keys(i)) > len_trim(keys(iBest))) iBest = i
+            end if
+         end if
+      end do
+      IsKey = .false.
+      if (iBest > 0) IsKey = (trim(keys(iBest)) == trim(key))
+   end function IsKey
 
    subroutine CleanUp()
       close( UnIn )
