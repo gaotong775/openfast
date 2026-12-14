@@ -494,8 +494,12 @@ SUBROUTINE FVW_SetParametersFromInputFile( InputFileData, p, ErrStat, ErrMsg )
          p%GEMethod = idGEOff
       endif
    endif
-   if (p%GEMethod==idGEImage) then
-      call WrScr(' [INFO] OLAF: image-vorticity ground effect, mirror plane z = '//trim(Num2LStr(p%zMirror))//' m (GEMethod='//trim(Num2LStr(p%GEMethod))//')')
+   if (GE_MirrorVorticity(p%GEMethod)) then
+      if (p%GEMethod==idGEImageBound) then
+         call WrScr(' [INFO] OLAF: image-vorticity ground effect (wake + blade bound vorticity), mirror plane z = '//trim(Num2LStr(p%zMirror))//' m (GEMethod=3)')
+      else
+         call WrScr(' [INFO] OLAF: image-vorticity ground effect, mirror plane z = '//trim(Num2LStr(p%zMirror))//' m (GEMethod='//trim(Num2LStr(p%GEMethod))//')')
+      endif
    endif
    p%TwrShadowOnWake      = InputFileData%TwrShadowOnWake
    p%VelocityMethod       = InputFileData%VelocityMethod
@@ -1616,7 +1620,7 @@ subroutine WriteVTKOutputs(t, force, VTKstep, u, p, x, z, m, ErrStat, ErrMsg)
          call MKDIR(p%VTK_OutFileRoot)
       endif
       ! For plotting only
-      call PackPanelsToSegments(p, x, 1, (p%GEMethod==idGEImage), p%zMirror, m%nNW, m%nFW, m%Sgmt%Connct, m%Sgmt%Points, m%Sgmt%Gamma, m%Sgmt%Epsilon, nSeg, nSegP)
+      call PackPanelsToSegments(p, x, 1, GE_MirrorVorticity(p%GEMethod), p%zMirror, m%nNW, m%nFW, m%Sgmt%Connct, m%Sgmt%Points, m%Sgmt%Gamma, m%Sgmt%Epsilon, nSeg, nSegP)
       do iW=1,p%nWings
          m%W(iW)%Vtot_CP = m%W(iW)%Vind_CP + m%W(iW)%Vwnd_CP - m%W(iW)%Vstr_CP
       enddo

@@ -2,11 +2,12 @@ module FVW_Wings
 
    use NWTC_Library
    use FVW_Types
-   use FVW_BiotSavart, only: ui_quad_n1
+   use FVW_BiotSavart, only: ui_quad_n1, ui_seg_11
    use FVW_VortexTools, only: tic, toc
    use FVW_Subs, only: DEV_VERSION, OLAF_PROFILING
    use FVW_Subs, only: idCircPrescribed, idCircPolarData, idCircNoFlowThrough
    use FVW_Subs, only: LiftingLineInducedVelocities
+   use FVW_Subs, only: idGEImageBound
    use AirFoilInfo,   only : AFI_ComputeAirfoilCoefs
  
    implicit none
@@ -445,6 +446,13 @@ contains
              enddo  ! Span
           enddo ! Wings
 
+          ! --- E10c-d: image of the blade bound vorticity (GEMethod=3).
+          ! The trailing/shed vorticity is mirrored inside PackPanelsToSegments already; the bound
+          ! vorticity only exists here, so mirroring it is what closes the image of the horseshoe.
+          if (p%GEMethod==idGEImageBound) then
+             call AddBoundImageInduction(p, x, m, GammaLastIter, Vvar)
+          endif
+
           ! Total velocity on the lifting line
           kCP=0
           do iW=1,p%nWings
@@ -604,5 +612,50 @@ contains
          Failed =  ErrStat >= AbortErrLev
       end function Failed
    end subroutine CirculationFromPolarData
+
+
+   !> E10c-d: induced velocity at the lifting-line control points from the mirror image of the
+   !! blade bound vorticity (GEMethod=3). The wall rule is the one already used for the wake:
+   !! reflect the filament about z = zMirror and reverse the sign of its circulation, which makes
+   !! the normal velocity vanish on the mirror plane. The chordwise (bound) filaments run along the
+   !! span between consecutive control points; the trailing legs are the (already mirrored) wake.
+   subroutine AddBoundImageInduction(p, x, m, GammaLastIter, Vvar)
+      type(FVW_ParameterType),       intent(in)    :: p
+      type(FVW_ContinuousStateType), intent(in)    :: x
+      type(FVW_MiscVarType),         intent(in)    :: m
+      real(ReKi), dimension(:),      intent(in)    :: GammaLastIter !< bound circulation, flattened over wings/spans
+      real(ReKi), dimension(:,:),    intent(inout) :: Vvar          !< 3 x nCP_tot induced velocity (accumulated)
+      integer(IntKi) :: iW, iSpan, iWCP, kCPbase, kCP, nCPs, iCP
+      real(ReKi), dimension(3) :: P1, P2, CP, DP1, DP2, Uind
+      real(ReKi) :: Gam, eps
+      kCPbase = 0
+      do iW=1,p%nWings
+         if (minval(abs(m%W(iW)%CP(3,1:p%W(iW)%nSpan) - p%zMirror)) < 0.01_ReKi) then
+            ! mirror plane (numerically) on the lifting line -> image is singular, skip this wing
+            kCPbase = kCPbase + p%W(iW)%nSpan
+            cycle
+         endif
+         do iSpan=1,p%W(iW)%nSpan-1
+            Gam = -0.5_ReKi * ( GammaLastIter(kCPbase+iSpan) + GammaLastIter(kCPbase+iSpan+1) )
+            if (EqualRealNos(Gam, 0.0_ReKi)) cycle
+            P1(1:3) = m%W(iW)%CP(1:3,iSpan  ); P1(3) = 2.0_ReKi*p%zMirror - P1(3)
+            P2(1:3) = m%W(iW)%CP(1:3,iSpan+1); P2(3) = 2.0_ReKi*p%zMirror - P2(3)
+            eps     = x%W(iW)%Eps_NW(1,iSpan,1)   ! bound-vortex core = near-wake core at the blade
+            kCP = 0
+            do iWCP=1,p%nWings
+               nCPs = p%W(iWCP)%nSpan
+               do iCP=1,nCPs
+                  CP(1:3) = m%W(iWCP)%CP(1:3,iCP)
+                  DP1 = CP - P1
+                  DP2 = CP - P2
+                  call ui_seg_11(DP1, DP2, Gam, p%RegFunction, eps, Uind)
+                  Vvar(1:3,kCP+iCP) = Vvar(1:3,kCP+iCP) + Uind(1:3)
+               enddo
+               kCP = kCP + nCPs
+            enddo
+         enddo
+         kCPbase = kCPbase + p%W(iW)%nSpan
+      enddo
+   end subroutine AddBoundImageInduction
 
 end module FVW_Wings

@@ -50,7 +50,8 @@ module FVW_SUBS
    integer(IntKi), parameter :: idGEOff    = 0    ! no image; crude clamp only
    integer(IntKi), parameter :: idGEImage  = 1    ! image vorticity about zMirror
    integer(IntKi), parameter :: idGEPanel  = 2    ! panel/image-surface (phase 3, not implemented)
-   integer(IntKi), parameter, dimension(4) :: idGEVALID = (/idGEAuto, idGEOff, idGEImage, idGEPanel /)
+   integer(IntKi), parameter :: idGEImageBound = 3 ! image vorticity about zMirror, wake + blade bound vorticity (E10c-d)
+   integer(IntKi), parameter, dimension(5) :: idGEVALID = (/idGEAuto, idGEOff, idGEImage, idGEPanel, idGEImageBound /)
    ! Velocity calculation method
    integer(IntKi), parameter :: idVelocityBasic    = 1
    integer(IntKi), parameter :: idVelocityTreePart = 2
@@ -66,6 +67,15 @@ module FVW_SUBS
    logical       , parameter :: DEV_VERSION=.False.
    logical       , parameter :: OLAF_PROFILING=.False.
 contains
+
+!==========================================================================
+!> True when the ground-effect method carries the wall boundary condition by
+!! mirroring the vorticity about zMirror. This is the wake-only image (idGEImage)
+!! and its extension that also mirrors the blade bound vorticity (idGEImageBound).
+logical function GE_MirrorVorticity(GEMethod)
+   integer(IntKi), intent(in) :: GEMethod
+   GE_MirrorVorticity = (GEMethod==idGEImage) .or. (GEMethod==idGEImageBound)
+end function GE_MirrorVorticity
 
 !==========================================================================
 !> Helper function for 1d interpolation (interp1d)
@@ -1175,7 +1185,7 @@ subroutine FVW_InitMiscVarsPostParam( p, m, ErrStat, ErrMsg )
    call CountSegments(p, p%nNWMax, p%nFWMax, 1, nSeg, nSegP, nSegNW)
    nCPs = CountCPs(p, p%nNWMax, p%nFWFree)
 
-   bMirror = p%GEMethod==idGEImage ! Whether or not we mirror the vorticity wrt ground
+   bMirror = GE_MirrorVorticity(p%GEMethod) ! Whether or not we mirror the vorticity wrt ground
    if (bMirror) then
       nSeg  = nSeg*2
       nSegP = nSegP*2
@@ -1625,7 +1635,7 @@ subroutine InducedVelocitiesAll_Init(p, x, m, Sgmt, Part, Tree, Panl, ErrStat, E
    ErrStat= ErrID_None
    ErrMsg =''
 
-   bMirror = p%GEMethod==idGEImage ! Whether or not we mirror the vorticity wrt ground
+   bMirror = GE_MirrorVorticity(p%GEMethod) ! Whether or not we mirror the vorticity wrt ground
 
    ! --- Packing all vortex elements into a list of segments
    call PackPanelsToSegments(p, x, 1, bMirror, p%zMirror, m%nNW, m%nFW, Sgmt%Connct, Sgmt%Points, Sgmt%Gamma, Sgmt%Epsilon, nSeg, nSegP)
@@ -1870,7 +1880,7 @@ subroutine LiftingLineInducedVelocities(p, x, InductionAtCP, iDepthStart, m, Err
       m%W(iW)%Vind_CP = -9999._ReKi !< Safety
       m%W(iW)%Vind_LL = -9999._ReKi !< Safety
    enddo
-   bMirror = p%GEMethod==idGEImage ! Whether or not we mirror the vorticity wrt ground
+   bMirror = GE_MirrorVorticity(p%GEMethod) ! Whether or not we mirror the vorticity wrt ground
 
    ! --- Packing all vortex elements into a list of segments
    call PackPanelsToSegments(p, x, iDepthStart, bMirror, p%zMirror, m%nNW, m%nFW, m%Sgmt%Connct, m%Sgmt%Points, m%Sgmt%Gamma, m%Sgmt%Epsilon, nSeg, nSegP)
@@ -2038,7 +2048,7 @@ subroutine FakeGroundEffect(p, x, m, ErrStat, ErrMsg)
    ! condition (zero normal velocity) is carried by the mirrored vortex system, which is
    ! generated from these real nodes. Rewriting the node positions here would corrupt the
    ! panel geometry the image depends on, so we only report and leave the coordinates alone.
-   bClamp = p%GEMethod /= idGEImage
+   bClamp = .not. GE_MirrorVorticity(p%GEMethod)
 
    nBelow=0
    nBelowFW=0
