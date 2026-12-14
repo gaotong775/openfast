@@ -99,6 +99,16 @@ subroutine FVW_Init(AFInfo, InitInp, u, p, x, xd, z, OtherState, y, m, Interval,
    p%nNWFree = max(InputFileData%nNWPanelsFree,0)+1      ! +1 since LL panel included in NW
    p%nFWFree = max(InputFileData%nFWPanelsFree,0)
    p%DTfvw   = InputFileData%DTfvw
+   if (p%MatureWake > 0) then
+      if (p%nNWFree < p%nNWMax) then
+         call SetErrStat(ErrID_Fatal, 'MatureWake requires all near-wake panels to be free (nNWPanelsFree=nNWPanels).', ErrStat, ErrMsg, 'FVW_Init')
+         return
+      endif
+      if (p%DTfvw <= 0.0_DbKi) then
+         call SetErrStat(ErrID_Fatal, 'MatureWake requires DTfvw > 0.', ErrStat, ErrMsg, 'FVW_Init')
+         return
+      endif
+   endif
    p%DTvtk   = InputFileData%DTvtk
    if (p%WakeAtTE) then
       p%iNWStart=2
@@ -385,6 +395,12 @@ subroutine FVW_SetParametersFromInputs( InitInp, p, ErrStat, ErrMsg )
    p%KinVisc      = InitInp%KinVisc         ! Kinematic air viscosity
    p%MHK          = InitInp%MHK             ! MHK flag
    p%WtrDpth      = InitInp%WtrDpth         ! Water depth
+   ! E9b defaults (can be overridden in the OLAF advanced-options section)
+   p%MatureWake            = 0
+   p%MatureWakeContraction = 0.0_ReKi
+   p%WakeConvDiag          = .false.
+   p%WakeConvTol           = 0.01_ReKi
+   p%WakeConvTurns         = 1.0_ReKi
    call FVW_SetRootName(InitInp%RootName, p)
 
    ! Set indexing to AFI tables -- this is set from the AD15 calling code.
@@ -747,7 +763,11 @@ subroutine FVW_UpdateStates( t, n, u, utimes, p, x, xd, z, OtherState, AFInfo, m
       end if
    end if
 
-
+   ! --- E9b: mature helical wake initialization, once, after the first
+   ! circulation solve and before the first propagation step.
+   if (p%MatureWake > 0 .and. m%FirstCall .and. .not. m%MatureWakeDone) then
+      call FVW_InitMatureWake(uInterp, p, x, z, m, ErrStat2, ErrMsg2); if(Failed()) return
+   endif
 
    ! --- Fake handling of ground effect (ensure vorticies above ground)
    call FakeGroundEffect(p, x, m, ErrStat, ErrMsg)
@@ -1507,6 +1527,7 @@ subroutine FVW_CalcOutput(t, u, p, x, xd, z, OtherState, y, m, ErrStat, ErrMsg)
    ! Compute induced velocity at AD nodes
    call CalcOutputForAD(u,p,x,y,m, ErrStat2, ErrMsg2)
    call SetErrStat(ErrStat2, ErrMsg2, ErrStat, ErrMsg, RoutineName)
+   call FVW_WakeConvergence(t, u, p, m)
  
    ! --- Source Panels: Compute velocity, pressure, loads on the source panels
    if (p%SrcPnl%n>0) then

@@ -101,6 +101,11 @@ typedef     ^                   ^               Logical                         
 typedef     ^                   ^               IntKi                            IntMethod         -  -  -  "Integration Method (1=RK4, 2=AB4, 3=ABM4, 5=Euler1)" -
 typedef     ^                   ^               ReKi                             FreeWakeStart     -  - -   "Time when wake starts convecting (rolling up)"  s
 typedef     ^                   ^               ReKi                             FullCircStart       -  - -     "Time when the circulation is full"  s
+typedef     ^                   ^               IntKi                            MatureWake          -  0  -  "Initialize wake with a mature helical geometry (0=off, 1=on)" -
+typedef     ^                   ^               ReKi                             MatureWakeContraction - - -  "Mature wake far-wake radius contraction fraction (positive=contract, negative=expand)" -
+typedef     ^                   ^               Logical                          WakeConvDiag        - .false. - "Print wake convergence diagnostics (turns, mean axial induction)" -
+typedef     ^                   ^               ReKi                             WakeConvTol         -  0.01 - "Relative induction change criterion for wake convergence" -
+typedef     ^                   ^               ReKi                             WakeConvTurns       -  1.0 - "Number of consecutive turns below WakeConvTol required to declare convergence" -
 typedef     ^                   ^               IntKi                            CircSolvMethod       -  -   -  "Method to determine the circulation"  -
 typedef     ^                   ^               IntKi                            CircSolvMaxIter     -     - -  "Maximum number of iterations for circulation solving"  -
 typedef     ^                   ^               ReKi                             CircSolvConvCrit     -     - - "Convergence criterion for circulation solving"  -
@@ -245,6 +250,11 @@ typedef     ^                   ^               ReKi                            
 # Outputs
 typedef     ^                   ^               GridOutType                      GridOutputs   {:}  - -    "Number of VTK grid to output" -
 typedef     ^                   ^               Logical                          InfoReeval     - .true. - "Give info about Reevaluation: gets set to false after first info statement" -
+typedef     ^                   ^               Logical                          MatureWakeDone - .false. - "True after the mature wake has been initialized" -
+typedef     ^                   ^               ReKi                             WakeConvLastTurn - -1.0 - "Last rotor turn at which convergence diagnostics were printed" -
+typedef     ^                   ^               ReKi                             WakeConvPrevInd - 0.0 - "Mean axial induced velocity at the previous diagnostic turn" m/s
+typedef     ^                   ^               IntKi                            WakeConvStableCount - 0 - "Number of consecutive turns below WakeConvTol" -
+typedef     ^                   ^               Logical                          WakeConvDone - .false. - "True after wake convergence has been declared" -
 
 # ........ Input ............
 # Rotors

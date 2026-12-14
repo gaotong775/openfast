@@ -142,6 +142,11 @@ IMPLICIT NONE
     INTEGER(IntKi)  :: IntMethod = 0_IntKi      !< Integration Method (1=RK4, 2=AB4, 3=ABM4, 5=Euler1) [-]
     REAL(ReKi)  :: FreeWakeStart = 0.0_ReKi      !< Time when wake starts convecting (rolling up) [s]
     REAL(ReKi)  :: FullCircStart = 0.0_ReKi      !< Time when the circulation is full [s]
+    INTEGER(IntKi)  :: MatureWake = 0      !< Initialize wake with a mature helical geometry (0=off, 1=on) [-]
+    REAL(ReKi)  :: MatureWakeContraction = 0.0_ReKi      !< Mature wake far-wake radius contraction fraction (positive=contract, negative=expand) [-]
+    LOGICAL  :: WakeConvDiag = .false.      !< Print wake convergence diagnostics (turns, mean axial induction) [-]
+    REAL(ReKi)  :: WakeConvTol = 0.01      !< Relative induction change criterion for wake convergence [-]
+    REAL(ReKi)  :: WakeConvTurns = 1.0      !< Number of consecutive turns below WakeConvTol required to declare convergence [-]
     INTEGER(IntKi)  :: CircSolvMethod = 0_IntKi      !< Method to determine the circulation [-]
     INTEGER(IntKi)  :: CircSolvMaxIter = 0_IntKi      !< Maximum number of iterations for circulation solving [-]
     REAL(ReKi)  :: CircSolvConvCrit = 0.0_ReKi      !< Convergence criterion for circulation solving [-]
@@ -284,6 +289,11 @@ IMPLICIT NONE
     REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE  :: Uind      !< Induced velocities obtained at control points [-]
     TYPE(GridOutType) , DIMENSION(:), ALLOCATABLE  :: GridOutputs      !< Number of VTK grid to output [-]
     LOGICAL  :: InfoReeval = .true.      !< Give info about Reevaluation: gets set to false after first info statement [-]
+    LOGICAL  :: MatureWakeDone = .false.      !< True after the mature wake has been initialized [-]
+    REAL(ReKi)  :: WakeConvLastTurn = -1.0      !< Last rotor turn at which convergence diagnostics were printed [-]
+    REAL(ReKi)  :: WakeConvPrevInd = 0.0      !< Mean axial induced velocity at the previous diagnostic turn [m/s]
+    INTEGER(IntKi)  :: WakeConvStableCount = 0      !< Number of consecutive turns below WakeConvTol [-]
+    LOGICAL  :: WakeConvDone = .false.      !< True after wake convergence has been declared [-]
   END TYPE FVW_MiscVarType
 ! =======================
 ! =========  Rot_InputType  =======
@@ -1466,6 +1476,11 @@ subroutine FVW_CopyParam(SrcParamData, DstParamData, CtrlCode, ErrStat, ErrMsg)
    DstParamData%IntMethod = SrcParamData%IntMethod
    DstParamData%FreeWakeStart = SrcParamData%FreeWakeStart
    DstParamData%FullCircStart = SrcParamData%FullCircStart
+   DstParamData%MatureWake = SrcParamData%MatureWake
+   DstParamData%MatureWakeContraction = SrcParamData%MatureWakeContraction
+   DstParamData%WakeConvDiag = SrcParamData%WakeConvDiag
+   DstParamData%WakeConvTol = SrcParamData%WakeConvTol
+   DstParamData%WakeConvTurns = SrcParamData%WakeConvTurns
    DstParamData%CircSolvMethod = SrcParamData%CircSolvMethod
    DstParamData%CircSolvMaxIter = SrcParamData%CircSolvMaxIter
    DstParamData%CircSolvConvCrit = SrcParamData%CircSolvConvCrit
@@ -1566,6 +1581,11 @@ subroutine FVW_PackParam(RF, Indata)
    call RegPack(RF, InData%IntMethod)
    call RegPack(RF, InData%FreeWakeStart)
    call RegPack(RF, InData%FullCircStart)
+   call RegPack(RF, InData%MatureWake)
+   call RegPack(RF, InData%MatureWakeContraction)
+   call RegPack(RF, InData%WakeConvDiag)
+   call RegPack(RF, InData%WakeConvTol)
+   call RegPack(RF, InData%WakeConvTurns)
    call RegPack(RF, InData%CircSolvMethod)
    call RegPack(RF, InData%CircSolvMaxIter)
    call RegPack(RF, InData%CircSolvConvCrit)
@@ -1644,6 +1664,11 @@ subroutine FVW_UnPackParam(RF, OutData)
    call RegUnpack(RF, OutData%IntMethod); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%FreeWakeStart); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%FullCircStart); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%MatureWake); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%MatureWakeContraction); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%WakeConvDiag); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%WakeConvTol); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%WakeConvTurns); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%CircSolvMethod); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%CircSolvMaxIter); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%CircSolvConvCrit); if (RegCheckErr(RF, RoutineName)) return
@@ -3013,6 +3038,11 @@ subroutine FVW_CopyMisc(SrcMiscData, DstMiscData, CtrlCode, ErrStat, ErrMsg)
       end do
    end if
    DstMiscData%InfoReeval = SrcMiscData%InfoReeval
+   DstMiscData%MatureWakeDone = SrcMiscData%MatureWakeDone
+   DstMiscData%WakeConvLastTurn = SrcMiscData%WakeConvLastTurn
+   DstMiscData%WakeConvPrevInd = SrcMiscData%WakeConvPrevInd
+   DstMiscData%WakeConvStableCount = SrcMiscData%WakeConvStableCount
+   DstMiscData%WakeConvDone = SrcMiscData%WakeConvDone
 end subroutine
 
 subroutine FVW_DestroyMisc(MiscData, ErrStat, ErrMsg)
@@ -3113,6 +3143,11 @@ subroutine FVW_PackMisc(RF, Indata)
       end do
    end if
    call RegPack(RF, InData%InfoReeval)
+   call RegPack(RF, InData%MatureWakeDone)
+   call RegPack(RF, InData%WakeConvLastTurn)
+   call RegPack(RF, InData%WakeConvPrevInd)
+   call RegPack(RF, InData%WakeConvStableCount)
+   call RegPack(RF, InData%WakeConvDone)
    if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
@@ -3172,6 +3207,11 @@ subroutine FVW_UnPackMisc(RF, OutData)
       end do
    end if
    call RegUnpack(RF, OutData%InfoReeval); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%MatureWakeDone); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%WakeConvLastTurn); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%WakeConvPrevInd); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%WakeConvStableCount); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpack(RF, OutData%WakeConvDone); if (RegCheckErr(RF, RoutineName)) return
 end subroutine
 
 subroutine FVW_CopyRot_InputType(SrcRot_InputTypeData, DstRot_InputTypeData, CtrlCode, ErrStat, ErrMsg)

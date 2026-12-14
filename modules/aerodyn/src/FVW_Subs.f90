@@ -802,7 +802,222 @@ subroutine FVW_InitStates( x, p, ErrStat, ErrMsg )
       x%W(iW)%Eps_NW   = 0.001_ReKi 
       x%W(iW)%Eps_FW   = 0.001_ReKi 
    enddo
+
 end subroutine FVW_InitStates
+
+!> Get the rotor frame (hub position, rotor axis, signed rotor speed) from the
+!! current wing mesh.  The blade structural velocity is used to recover the
+!! signed rotor speed, so no extra AD/FVW input is required.
+subroutine FVW_GetRotorFrame(iR, u, p, hub, axis, omega, ok)
+   integer(IntKi),                  intent(in   ) :: iR
+   type(FVW_InputType),             intent(in   ) :: u
+   type(FVW_ParameterType),         intent(in   ) :: p
+   real(ReKi),                      intent(  out) :: hub(3)
+   real(ReKi),                      intent(  out) :: axis(3)
+   real(ReKi),                      intent(  out) :: omega
+   logical,                         intent(  out) :: ok
+   integer(IntKi) :: iB, iW, j, nSpan, nB
+   real(ReKi) :: r(3), v(3), rperp(3), vtan(3), tmp(3), den, omSum, na
+   ok = .false.
+   hub = 0.0_ReKi
+   axis = (/1.0_ReKi, 0.0_ReKi, 0.0_ReKi/)
+   omega = 0.0_ReKi
+   if (iR < 1 .or. iR > p%nRotors) return
+   if (.not. allocated(u%rotors)) return
+   hub = u%rotors(iR)%HubPosition
+   axis = u%rotors(iR)%HubOrientation(1,1:3)
+   na = TwoNorm(axis)
+   if (na < 1.0e-8_ReKi) return
+   axis = axis / na
+   omSum = 0.0_ReKi
+   nB = 0
+   do iB = 1, size(p%Bld2Wings,2)
+      iW = p%Bld2Wings(iR,iB)
+      if (iW < 1) cycle
+      nSpan = p%W(iW)%nSpan
+      j = max(2, (nSpan+1)/2)
+      j = min(j, nSpan+1)
+      r = u%WingsMesh(iW)%Position(:,j) + u%WingsMesh(iW)%TranslationDisp(:,j) - hub
+      v = u%WingsMesh(iW)%TranslationVel(:,j)
+      rperp = r - axis*dot_product(r, axis)
+      vtan  = v - axis*dot_product(v, axis)
+      den = dot_product(rperp, rperp)
+      if (den > 1.0e-8_ReKi) then
+         tmp = cross_product(rperp, vtan)
+         omSum = omSum + dot_product(tmp, axis)/den
+         nB = nB + 1
+      endif
+   enddo
+   if (nB > 0) omega = omSum/real(nB, ReKi)
+   ok = (abs(omega) > 1.0e-6_ReKi)
+end subroutine FVW_GetRotorFrame
+
+!> Rotate and contract a trailed point into the mature helical wake.
+pure function FVW_MatureWakePoint(p0, hub, axis, omega, contraction, tau, tauC, vaxial) result(pt)
+   real(ReKi), intent(in) :: p0(3), hub(3), axis(3)
+   real(ReKi), intent(in) :: omega, contraction, tau, tauC, vaxial
+   real(ReKi) :: pt(3), rho(3), rpar(3), rper(3), rot(3), theta, f
+   rho  = p0 - hub
+   rpar = axis*dot_product(rho, axis)
+   rper = rho - rpar
+   theta = -omega*tau
+   rot = rper*cos(theta) + cross_product(axis,rper)*sin(theta) &
+       + axis*dot_product(axis,rper)*(1.0_ReKi-cos(theta))
+   f = 1.0_ReKi - contraction*(1.0_ReKi-exp(-tau/max(tauC,1.0e-6_ReKi)))
+   pt = hub + rpar + f*rot + axis*vaxial*tau
+end function FVW_MatureWakePoint
+
+!> E9b: replace the empty initial wake by a mature helical wake using the
+!! current rotor frame, wind and circulation.  This is deliberately called only
+!! once, after the first circulation solve, so the initial wake has a physically
+!! meaningful circulation distribution.
+subroutine FVW_InitMatureWake(u, p, x, z, m, ErrStat, ErrMsg)
+   type(FVW_InputType),             intent(in   ) :: u
+   type(FVW_ParameterType),         intent(in   ) :: p
+   type(FVW_ContinuousStateType),   intent(inout) :: x
+   type(FVW_ConstraintStateType),   intent(in   ) :: z
+   type(FVW_MiscVarType),           intent(inout) :: m
+   integer(IntKi),                  intent(  out) :: ErrStat
+   character(*),                    intent(  out) :: ErrMsg
+   integer(IntKi) :: iR, iB, iW, iAge, iSpan, nSpan, nCount
+   real(ReKi) :: hub(3), axis(3), omega, vaxial, tau, tauC, Trev, eps0, gammaMid
+   logical :: ok
+   ErrStat = ErrID_None
+   ErrMsg  = ""
+   if (p%MatureWake <= 0 .or. m%MatureWakeDone) return
+   do iR = 1, p%nRotors
+      call FVW_GetRotorFrame(iR, u, p, hub, axis, omega, ok)
+      if (.not. ok) then
+         call WrScr('[WARN] OLAF MatureWake: rotor '//trim(Num2LStr(iR))//' has no measurable rotation; mature wake skipped.')
+         cycle
+      endif
+      ! Axial convection speed from the wind at the lifting-line control points.
+      vaxial = 0.0_ReKi
+      nCount = 0
+      do iB = 1, size(p%Bld2Wings,2)
+         iW = p%Bld2Wings(iR,iB)
+         if (iW < 1) cycle
+         nSpan = p%W(iW)%nSpan
+         do iSpan = max(1,nSpan/10), min(nSpan,9*nSpan/10)
+            if (m%W(iW)%Vwnd_CP(1,iSpan) > -900.0_ReKi) then
+               vaxial = vaxial + dot_product(m%W(iW)%Vwnd_CP(:,iSpan), axis)
+               nCount = nCount + 1
+            endif
+         enddo
+      enddo
+      if (nCount > 0) vaxial = vaxial/real(nCount, ReKi)
+      Trev = real(TwoPi_D/abs(omega), ReKi)
+      tauC = max(0.25_ReKi*Trev, real(p%DTfvw, ReKi))
+      do iB = 1, size(p%Bld2Wings,2)
+         iW = p%Bld2Wings(iR,iB)
+         if (iW < 1) cycle
+         nSpan = p%W(iW)%nSpan
+         eps0 = max(p%WakeRegParam, 0.001_ReKi)
+         ! Near wake: points iAge=1..nNWMax+1
+         do iAge = 1, p%nNWMax+1
+            if (p%iNWStart == 2 .and. iAge == 1) then
+               do iSpan = 1, nSpan+1
+                  x%W(iW)%r_NW(:,iSpan,iAge) = m%W(iW)%r_LL(:,iSpan,1)
+               enddo
+            else
+               tau = real(max(0, iAge-p%iNWStart), ReKi)*real(p%DTfvw, ReKi)
+               do iSpan = 1, nSpan+1
+                  x%W(iW)%r_NW(:,iSpan,iAge) = FVW_MatureWakePoint(m%W(iW)%r_LL(:,iSpan,2), hub, axis, omega, &
+                     p%MatureWakeContraction, tau, tauC, vaxial)
+               enddo
+            endif
+         enddo
+         do iAge = 1, p%nNWMax
+            do iSpan = 1, nSpan
+               x%W(iW)%Gamma_NW(iSpan,iAge) = z%W(iW)%Gamma_LL(iSpan)
+               x%W(iW)%Eps_NW(:,iSpan,iAge) = eps0
+            enddo
+         enddo
+         ! Far wake: 2 spanwise points (root/tip)
+         if (p%nFWMax > 0) then
+            do iAge = 1, p%nFWMax+1
+               tau = real(p%nNWMax + iAge - 1, ReKi)*real(p%DTfvw, ReKi)
+               x%W(iW)%r_FW(:,1,iAge) = FVW_MatureWakePoint(m%W(iW)%r_LL(:,1,2), hub, axis, omega, &
+                  p%MatureWakeContraction, tau, tauC, vaxial)
+               x%W(iW)%r_FW(:,FWnSpan+1,iAge) = FVW_MatureWakePoint(m%W(iW)%r_LL(:,nSpan+1,2), hub, axis, omega, &
+                  p%MatureWakeContraction, tau, tauC, vaxial)
+            enddo
+            gammaMid = z%W(iW)%Gamma_LL(max(1,(nSpan+1)/2))
+            do iAge = 1, p%nFWMax
+               x%W(iW)%Gamma_FW(1:FWnSpan,iAge) = gammaMid
+               x%W(iW)%Eps_FW(:,1:FWnSpan,iAge) = eps0
+            enddo
+         endif
+      enddo
+   enddo
+   m%nNW = p%nNWMax
+   m%nFW = p%nFWMax
+   m%MatureWakeDone = .true.
+   call WrScr('[INFO] OLAF MatureWake: initialized a helical wake with '//trim(Num2LStr(m%nNW-1))// &
+              ' NW panels and '//trim(Num2LStr(m%nFW))//' FW panels.')
+end subroutine FVW_InitMatureWake
+
+!> E9b: convergence diagnostics in rotor turns.  The metric is the disk-averaged
+!! axial induced velocity at the lifting-line control points.  Diagnostics are
+!! opt-in (WakeConvDiag) or automatically enabled with MatureWake.
+subroutine FVW_WakeConvergence(t, u, p, m)
+   real(DbKi),                      intent(in   ) :: t
+   type(FVW_InputType),             intent(in   ) :: u
+   type(FVW_ParameterType),         intent(in   ) :: p
+   type(FVW_MiscVarType),           intent(inout) :: m
+   integer(IntKi) :: iR, iB, iW, iSpan, nSpan, nCount, nStableReq
+   real(ReKi) :: hub(3), axis(3), omega, omegaAbs, turns, indSum, indMean, rel
+   logical :: ok
+   if (.not. (p%WakeConvDiag .or. p%MatureWake > 0)) return
+   if (m%WakeConvDone) return
+   omegaAbs = 0.0_ReKi
+   do iR = 1, p%nRotors
+      call FVW_GetRotorFrame(iR, u, p, hub, axis, omega, ok)
+      if (ok) omegaAbs = max(omegaAbs, abs(omega))
+   enddo
+   if (omegaAbs < 1.0e-6_ReKi) return
+   turns = real(t*real(omegaAbs,DbKi)/TwoPi_D, ReKi)
+   if (turns < m%WakeConvLastTurn + 1.0_ReKi) return
+   indSum = 0.0_ReKi
+   nCount = 0
+   do iR = 1, p%nRotors
+      call FVW_GetRotorFrame(iR, u, p, hub, axis, omega, ok)
+      if (.not. ok) cycle
+      do iB = 1, size(p%Bld2Wings,2)
+         iW = p%Bld2Wings(iR,iB)
+         if (iW < 1) cycle
+         nSpan = p%W(iW)%nSpan
+         do iSpan = max(1,nSpan/10), min(nSpan,9*nSpan/10)
+            if (m%W(iW)%Vind_CP(1,iSpan) > -900.0_ReKi) then
+               indSum = indSum + dot_product(m%W(iW)%Vind_CP(:,iSpan), axis)
+               nCount = nCount + 1
+            endif
+         enddo
+      enddo
+   enddo
+   if (nCount == 0) return
+   indMean = abs(indSum)/real(nCount, ReKi)  ! report magnitude; AxInd is positive for thrust-producing wake
+   if (m%WakeConvLastTurn >= 0.0_ReKi) then
+      rel = abs(indMean-m%WakeConvPrevInd)/max(abs(m%WakeConvPrevInd),1.0e-6_ReKi)
+      call WrScr('[INFO] OLAF wake convergence: turns='//trim(Num2LStr(turns))// &
+                 ', mean axial induction='//trim(Num2LStr(indMean))//' m/s, rel='//trim(Num2LStr(rel)))
+      if (rel < p%WakeConvTol) then
+         m%WakeConvStableCount = m%WakeConvStableCount + 1
+      else
+         m%WakeConvStableCount = 0
+      endif
+   else
+      call WrScr('[INFO] OLAF wake convergence: first sample, turns='//trim(Num2LStr(turns))// &
+                 ', mean axial induction='//trim(Num2LStr(indMean))//' m/s')
+   endif
+   nStableReq = max(0, nint(p%WakeConvTurns))
+   if (m%WakeConvStableCount >= nStableReq) then
+      m%WakeConvDone = .true.
+      call WrScr('[INFO] OLAF wake converged after '//trim(Num2LStr(turns))//' rotor turns.')
+   endif
+   m%WakeConvPrevInd = indMean
+   m%WakeConvLastTurn = turns
+end subroutine FVW_WakeConvergence
 
 subroutine FVW_InitMiscVarsPostParam( p, m, ErrStat, ErrMsg )
    type(FVW_ParameterType),         intent(in   )  :: p              !< Parameters

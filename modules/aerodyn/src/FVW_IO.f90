@@ -124,6 +124,21 @@ SUBROUTINE FVW_ReadInputFile( FileName, p, m, Inp, ErrStat, ErrMsg )
          call Conv2UC(sDummy)  ! to uppercase
          if (index(sDummy, '!') == 1 .or. index(sDummy, '=') == 1 .or. index(sDummy, '#') == 1) then
             ! pass comment lines
+         elseif (index(sDummy, 'MATUREWAKECONTRACTION')>1) then
+            read(sLine, *) p%MatureWakeContraction
+            print*,'   >>> MatureWakeContraction ',p%MatureWakeContraction
+         elseif (index(sDummy, 'MATUREWAKE')>1) then
+            read(sLine, *) p%MatureWake
+            print*,'   >>> MatureWake         ',p%MatureWake
+         elseif (index(sDummy, 'WAKECONVTOL')>1) then
+            read(sLine, *) p%WakeConvTol
+            print*,'   >>> WakeConvTol        ',p%WakeConvTol
+         elseif (index(sDummy, 'WAKECONVTURNS')>1) then
+            read(sLine, *) p%WakeConvTurns
+            print*,'   >>> WakeConvTurns      ',p%WakeConvTurns
+         elseif (index(sDummy, 'WAKECONVDIAG')>1) then
+            read(sLine, '(L1)') p%WakeConvDiag
+            print*,'   >>> WakeConvDiag       ',p%WakeConvDiag
          elseif (index(sDummy, 'INDUCTIONATCP')>1) then
             read(sLine, '(L1)') p%InductionAtCP
             print*,'   >>> InductionAtCP      ',p%InductionAtCP
@@ -209,6 +224,10 @@ SUBROUTINE FVW_ReadInputFile( FileName, p, m, Inp, ErrStat, ErrMsg )
    if (Check((.not.(Inp%FWShedVorticity)) .and. Inp%nNWPanels<30, '`FWShedVorticity` should be true if `nNWPanels`<30. Alternatively, use a larger number of NWPanels  ')) return
 
    if (Check(p%kFrozenNWEnd>p%kFrozenNWStart , 'kFrozenNWEnd should be smaller than kFrozenNWStart')) return
+   if (Check((p%MatureWake/=0).and.(p%MatureWake/=1), 'MatureWake must be 0 (off) or 1 (helical initial wake)')) return
+   if (Check(abs(p%MatureWakeContraction)>0.8_ReKi, 'MatureWakeContraction must be in [-0.8, 0.8]')) return
+   if (Check(p%WakeConvTol<=0.0_ReKi, 'WakeConvTol must be > 0')) return
+   if (Check(p%WakeConvTurns<0.0_ReKi, 'WakeConvTurns must be >= 0')) return
 
    ! At least one NW panel if FW, this shoudln't be a problem since the LL is in NW, but safety for now
    !if (Check( (Inp%nNWPanels<=0).and.(Inp%nFWPanels>0)      , 'At least one near wake panel is required if the number of far wake panel is >0')) return
