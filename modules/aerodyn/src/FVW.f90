@@ -868,7 +868,9 @@ subroutine FVW_CalcContStateDeriv( t, u, p, x, xd, z, OtherState, m, dxdt, ErrSt
    ! --- E10e-d-8 far-wake diffusion parameters ---------------------------------
    real(ReKi), parameter :: CoreSpreadCapRatio = 8.0_ReKi ! cap = ratio * |V| * DTfvw (panel spacing)
    integer(IntKi), parameter :: CoreSpreadRampNW = 4      ! panels over which growth ramps in
+   real(ReKi), parameter :: CoreSpreadReA1 = 6.5e-5_ReKi  ! E10e-d-11: core growth vs vortex Re (Bhagwat/Leishman)
    real(ReKi)           :: rc, rc_max, taper, facRamp, Vmag
+   real(ReKi)           :: GamP, EVeff, viscLoc               ! E10e-d-11
    integer(IntKi)       :: iComp, iSpn, kNWEnd, kFWEnd
    real(ReKi)           :: UiScale  ! Scale induced velocity from full to 0 in frozen wake
    real(ReKi), dimension(3) :: VmeanFWFree, VmeanNW, VmeanNWFree ! Mean velocity of the near wake and far wake
@@ -1085,6 +1087,42 @@ subroutine FVW_CalcContStateDeriv( t, u, p, x, xd, z, OtherState, m, dxdt, ErrSt
                   rc  = x%W(iW)%Eps_FW(iComp,iSpn,k)
                   taper = max(0.0_ReKi, 1.0_ReKi - (rc/rc_max)**2)
                   dxdt%W(iW)%Eps_FW(iComp,iSpn,k) = visc_fact/max(rc,1.0e-4_ReKi)*taper
+               enddo
+            enddo
+         enddo
+      enddo
+   else if (p%WakeRegMethod==idRegAgeRe) then
+      ! --- E10e-d-11: eddy viscosity set by the vortex's own Reynolds number -------
+      ! Same age law d(rc)/dt = 2 k / rc, but k is no longer a global free constant:
+      !   EV_eff(i,k) = 1 + a1 * |Gamma(i,k)| / nu,   a1 = 6.5e-5
+      ! Strong tip filaments diffuse faster, weak inner filaments barely grow, and the
+      ! user has no knob to retune the answer (the closure is the same one OpenCOPTER
+      ! and the Bhagwat/Leishman strain model use).
+      do iW=1,p%nWings
+         ! --- near wake: ramp the growth in over CoreSpreadRampNW panels
+         kNWEnd = min(m%nNW+1, size(x%W(iW)%Eps_NW,3), size(m%W(iW)%Vwnd_NW,3))
+         do k=p%iNWStart, kNWEnd
+            facRamp = min(1.0_ReKi, real(k-p%iNWStart+1,ReKi)/real(CoreSpreadRampNW,ReKi))
+            do iSpn=1,p%W(iW)%nSpan
+               GamP    = abs(x%W(iW)%Gamma_NW(iSpn,k))
+               EVeff   = 1.0_ReKi + CoreSpreadReA1*GamP/p%KinVisc
+               viscLoc = 2.0_ReKi * CoreSpreadAlpha * EVeff * p%KinVisc
+               do iComp=1,3
+                  rc = x%W(iW)%Eps_NW(iComp,iSpn,k)
+                  dxdt%W(iW)%Eps_NW(iComp,iSpn,k) = viscLoc/max(rc,1.0e-4_ReKi)*facRamp
+               enddo
+            enddo
+         enddo
+         ! --- far wake
+         kFWEnd = min(m%nFW, size(x%W(iW)%Eps_FW,3), size(m%W(iW)%Vwnd_FW,3))
+         do k=1, kFWEnd
+            do iSpn=1,FWnSpan
+               GamP    = abs(x%W(iW)%Gamma_FW(iSpn,k))
+               EVeff   = 1.0_ReKi + CoreSpreadReA1*GamP/p%KinVisc
+               viscLoc = 2.0_ReKi * CoreSpreadAlpha * EVeff * p%KinVisc
+               do iComp=1,3
+                  rc = x%W(iW)%Eps_FW(iComp,iSpn,k)
+                  dxdt%W(iW)%Eps_FW(iComp,iSpn,k) = viscLoc/max(rc,1.0e-4_ReKi)
                enddo
             enddo
          enddo
