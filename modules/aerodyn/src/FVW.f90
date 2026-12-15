@@ -865,6 +865,11 @@ subroutine FVW_CalcContStateDeriv( t, u, p, x, xd, z, OtherState, m, dxdt, ErrSt
    integer(IntKi)       :: nNWEffEnd ! End the number of free nearwake panels
    integer(IntKi)       :: j,k,iW,nP
    real(ReKi)           :: visc_fact  ! Viscosity factor for diffusion of reg param
+   ! --- E10e-d-8 far-wake diffusion parameters ---------------------------------
+   real(ReKi), parameter :: CoreSpreadCapRatio = 8.0_ReKi ! cap = ratio * |V| * DTfvw (panel spacing)
+   integer(IntKi), parameter :: CoreSpreadRampNW = 4      ! panels over which growth ramps in
+   real(ReKi)           :: rc, rc_max, taper, facRamp, Vmag
+   integer(IntKi)       :: iComp, iSpn, kNWEnd, kFWEnd
    real(ReKi)           :: UiScale  ! Scale induced velocity from full to 0 in frozen wake
    real(ReKi), dimension(3) :: VmeanFWFree, VmeanNW, VmeanNWFree ! Mean velocity of the near wake and far wake
    real(ReKi), dimension(3) :: VmeanNWFixed
@@ -1043,6 +1048,46 @@ subroutine FVW_CalcContStateDeriv( t, u, p, x, xd, z, OtherState, m, dxdt, ErrSt
          ! --- Method 2, use rc(tau) = 2k/sqrt(r_c^2(tau=0) + 4 k tau)
          !dxdt%W(iW)%Eps_NW(1:3, :, :, :) = (visc_fact)/sqrt(x%W(iW)%Eps_NW(1:3, :, :, :)**2 + 2*visc_fact*p%DTaero)
          !dxdt%W(iW)%Eps_FW(1:3, :, :, :) = (visc_fact)/sqrt(x%W(iW)%Eps_FW(1:3, :, :, :)**2 + 4*visc_fact*p%DTaero)
+      enddo
+   else if (p%WakeRegMethod==idRegAgeCapped) then
+      ! --- E10e-d-8: physical far-wake turbulent diffusion ------------------------
+      ! Same age law d(rc)/dt = 2 k / rc, with two changes that make it *diffusion*
+      ! rather than an unbounded growth:
+      !   (a) the growth after the near wake is ramped in over CoreSpreadRampNW panels
+      !       instead of switching on abruptly at iNWStart (removes the discontinuity
+      !       that drove the circulation iteration unstable at large CoreSpreadEddyVisc);
+      !   (b) the core cannot grow past CoreSpreadCapRatio x the local panel spacing
+      !       |V|*DTfvw; a quadratic taper drives d(rc)/dt smoothly to zero, so the core
+      !       stays below the wake pitch instead of swallowing several filaments.
+      visc_fact = 2.0_ReKi * CoreSpreadAlpha * p%CoreSpreadEddyVisc * p%KinVisc
+      do iW=1,p%nWings
+         ! --- near wake (clamp the last index: m%nNW+1 can equal the array bound)
+         kNWEnd = min(m%nNW+1, size(x%W(iW)%Eps_NW,3), size(m%W(iW)%Vwnd_NW,3))
+         do k=p%iNWStart, kNWEnd
+            facRamp = min(1.0_ReKi, real(k-p%iNWStart+1,ReKi)/real(CoreSpreadRampNW,ReKi))
+            do iSpn=1,p%W(iW)%nSpan
+               Vmag   = sqrt(sum(m%W(iW)%Vwnd_NW(1:3,iSpn,k)**2))
+               rc_max = max(CoreSpreadCapRatio*Vmag*p%DTfvw, 1.25_ReKi*p%WakeRegParam)
+               do iComp=1,3
+                  rc  = x%W(iW)%Eps_NW(iComp,iSpn,k)
+                  taper = max(0.0_ReKi, 1.0_ReKi - (rc/rc_max)**2)
+                  dxdt%W(iW)%Eps_NW(iComp,iSpn,k) = visc_fact/max(rc,1.0e-4_ReKi)*taper*facRamp
+               enddo
+            enddo
+         enddo
+         ! --- far wake
+         kFWEnd = min(m%nFW, size(x%W(iW)%Eps_FW,3), size(m%W(iW)%Vwnd_FW,3))
+         do k=1, kFWEnd
+            do iSpn=1,FWnSpan
+               Vmag   = sqrt(sum(m%W(iW)%Vwnd_FW(1:3,iSpn,k)**2))
+               rc_max = max(CoreSpreadCapRatio*Vmag*p%DTfvw, 1.25_ReKi*p%WakeRegParam)
+               do iComp=1,3
+                  rc  = x%W(iW)%Eps_FW(iComp,iSpn,k)
+                  taper = max(0.0_ReKi, 1.0_ReKi - (rc/rc_max)**2)
+                  dxdt%W(iW)%Eps_FW(iComp,iSpn,k) = visc_fact/max(rc,1.0e-4_ReKi)*taper
+               enddo
+            enddo
+         enddo
       enddo
    else
       ErrStat = ErrID_Fatal

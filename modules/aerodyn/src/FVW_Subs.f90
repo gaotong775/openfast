@@ -34,7 +34,9 @@ module FVW_SUBS
    integer(IntKi), parameter :: idRegConstant   = 1
    integer(IntKi), parameter :: idRegStretching = 2
    integer(IntKi), parameter :: idRegAge        = 3
-   integer(IntKi), parameter, dimension(2) :: idRegMethodVALID      = (/idRegConstant,idRegAge/)
+   ! E10e-d-8: age law with a physical cap on the core growth (far-wake turbulent diffusion)
+   integer(IntKi), parameter :: idRegAgeCapped  = 4
+   integer(IntKi), parameter, dimension(3) :: idRegMethodVALID      = (/idRegConstant,idRegAge,idRegAgeCapped/)
    ! Regularization determination method
    integer(IntKi), parameter :: idRegDeterConstant  = 0
    integer(IntKi), parameter :: idRegDeterAuto      = 1
@@ -1436,7 +1438,7 @@ subroutine FVW_InitRegularization(x, p, m, ErrStat, ErrMsg)
 
       if (p%RegDeterMethod==idRegDeterConstant) then
          ! Constant reg param throughout the wake
-         if (p%WakeRegMethod==idRegAge) then ! NOTE: age method implies a division by rc
+         if (p%WakeRegMethod==idRegAge .or. p%WakeRegMethod==idRegAgeCapped) then ! NOTE: age method implies a division by rc
             ! E9d: only guard against a zero/negative core; do not silently raise a user-provided
             ! small core (e.g. 1 mm) to 1 cm, which produced a 10x load jump at t=0.
             p%WingRegParam=max(1.0e-4_ReKi, p%WingRegParam)
