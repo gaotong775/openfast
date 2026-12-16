@@ -189,6 +189,8 @@ typedef     ^                   ^               ReKi                            
 typedef     ^                   ^               ReKi                             Vwnd_FW      ::: -  -  "Wind on far  wake panels" m/s 
 typedef     ^                   ^               ReKi                             Vind_NW      ::: -  -  "Induced velocity on near wake panels" m/s 
 typedef     ^                   ^               ReKi                             Vind_FW      ::: -  -  "Induced velocity on far  wake panels" m/s 
+typedef     ^                   ^               ReKi                             lprev_NW     ::  -  -  "Previous wake-step segment length along wake age (near wake), per span station (E10e-d-13)" m
+typedef     ^                   ^               ReKi                             lprev_FW     ::  -  -  "Previous wake-step segment length along wake age (far wake), per span station (E10e-d-13)" m
 typedef     ^                   ^               ReKi                             PitchAndTwist :   -  -  "Twist angle (includes all sources of twist)  [Array of size (NumBlNds,numBlades)]" rad
 typedef     ^                   ^               IntKi                            iTip          -   -  -  "Index where tip vorticity will be placed. TODO, per blade"      -
 typedef     ^                   ^               IntKi                            iRoot         -   -  -  "Index where root vorticity will be placed"      -

@@ -238,6 +238,8 @@ IMPLICIT NONE
     REAL(ReKi) , DIMENSION(:,:,:), ALLOCATABLE  :: Vwnd_FW      !< Wind on far  wake panels [m/s]
     REAL(ReKi) , DIMENSION(:,:,:), ALLOCATABLE  :: Vind_NW      !< Induced velocity on near wake panels [m/s]
     REAL(ReKi) , DIMENSION(:,:,:), ALLOCATABLE  :: Vind_FW      !< Induced velocity on far  wake panels [m/s]
+    REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE  :: lprev_NW      !< Previous wake-step segment length along wake age (near wake), per span station (E10e-d-13) [m]
+    REAL(ReKi) , DIMENSION(:,:), ALLOCATABLE  :: lprev_FW      !< Previous wake-step segment length along wake age (far wake), per span station (E10e-d-13) [m]
     REAL(ReKi) , DIMENSION(:), ALLOCATABLE  :: PitchAndTwist      !< Twist angle (includes all sources of twist)  [Array of size (NumBlNds,numBlades)] [rad]
     INTEGER(IntKi)  :: iTip = 0_IntKi      !< Index where tip vorticity will be placed. TODO, per blade [-]
     INTEGER(IntKi)  :: iRoot = 0_IntKi      !< Index where root vorticity will be placed [-]
@@ -2396,6 +2398,30 @@ subroutine FVW_CopyWng_MiscVarType(SrcWng_MiscVarTypeData, DstWng_MiscVarTypeDat
       end if
       DstWng_MiscVarTypeData%Vind_FW = SrcWng_MiscVarTypeData%Vind_FW
    end if
+   if (allocated(SrcWng_MiscVarTypeData%lprev_NW)) then
+      LB(1:2) = lbound(SrcWng_MiscVarTypeData%lprev_NW)
+      UB(1:2) = ubound(SrcWng_MiscVarTypeData%lprev_NW)
+      if (.not. allocated(DstWng_MiscVarTypeData%lprev_NW)) then
+         allocate(DstWng_MiscVarTypeData%lprev_NW(LB(1):UB(1),LB(2):UB(2)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstWng_MiscVarTypeData%lprev_NW.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstWng_MiscVarTypeData%lprev_NW = SrcWng_MiscVarTypeData%lprev_NW
+   end if
+   if (allocated(SrcWng_MiscVarTypeData%lprev_FW)) then
+      LB(1:2) = lbound(SrcWng_MiscVarTypeData%lprev_FW)
+      UB(1:2) = ubound(SrcWng_MiscVarTypeData%lprev_FW)
+      if (.not. allocated(DstWng_MiscVarTypeData%lprev_FW)) then
+         allocate(DstWng_MiscVarTypeData%lprev_FW(LB(1):UB(1),LB(2):UB(2)), stat=ErrStat2)
+         if (ErrStat2 /= 0) then
+            call SetErrStat(ErrID_Fatal, 'Error allocating DstWng_MiscVarTypeData%lprev_FW.', ErrStat, ErrMsg, RoutineName)
+            return
+         end if
+      end if
+      DstWng_MiscVarTypeData%lprev_FW = SrcWng_MiscVarTypeData%lprev_FW
+   end if
    if (allocated(SrcWng_MiscVarTypeData%PitchAndTwist)) then
       LB(1:1) = lbound(SrcWng_MiscVarTypeData%PitchAndTwist)
       UB(1:1) = ubound(SrcWng_MiscVarTypeData%PitchAndTwist)
@@ -2732,6 +2758,12 @@ subroutine FVW_DestroyWng_MiscVarType(Wng_MiscVarTypeData, ErrStat, ErrMsg)
    if (allocated(Wng_MiscVarTypeData%Vind_FW)) then
       deallocate(Wng_MiscVarTypeData%Vind_FW)
    end if
+   if (allocated(Wng_MiscVarTypeData%lprev_NW)) then
+      deallocate(Wng_MiscVarTypeData%lprev_NW)
+   end if
+   if (allocated(Wng_MiscVarTypeData%lprev_FW)) then
+      deallocate(Wng_MiscVarTypeData%lprev_FW)
+   end if
    if (allocated(Wng_MiscVarTypeData%PitchAndTwist)) then
       deallocate(Wng_MiscVarTypeData%PitchAndTwist)
    end if
@@ -2836,6 +2868,8 @@ subroutine FVW_PackWng_MiscVarType(RF, Indata)
    call RegPackAlloc(RF, InData%Vwnd_FW)
    call RegPackAlloc(RF, InData%Vind_NW)
    call RegPackAlloc(RF, InData%Vind_FW)
+   call RegPackAlloc(RF, InData%lprev_NW)
+   call RegPackAlloc(RF, InData%lprev_FW)
    call RegPackAlloc(RF, InData%PitchAndTwist)
    call RegPack(RF, InData%iTip)
    call RegPack(RF, InData%iRoot)
@@ -2902,6 +2936,8 @@ subroutine FVW_UnPackWng_MiscVarType(RF, OutData)
    call RegUnpackAlloc(RF, OutData%Vwnd_FW); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%Vind_NW); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%Vind_FW); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%lprev_NW); if (RegCheckErr(RF, RoutineName)) return
+   call RegUnpackAlloc(RF, OutData%lprev_FW); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpackAlloc(RF, OutData%PitchAndTwist); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%iTip); if (RegCheckErr(RF, RoutineName)) return
    call RegUnpack(RF, OutData%iRoot); if (RegCheckErr(RF, RoutineName)) return

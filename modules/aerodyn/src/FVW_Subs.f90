@@ -65,6 +65,7 @@ module FVW_SUBS
                                                                        idVelocityTreeSeg/)
 
    real(ReKi), parameter :: CoreSpreadAlpha = 1.25643
+   real(ReKi), parameter :: CoreSpreadReA1  = 6.5e-5_ReKi  !< E10e-d-11: core growth vs vortex Re (Bhagwat/Leishman)
 
    ! Implementation
    integer(IntKi), parameter :: FWnSpan=1  !< Number of spanwise far wake panels ! TODO make it an input later
@@ -2615,5 +2616,127 @@ subroutine linalg_solveWrap(AA, B, X, errStat, errMsg)
    deallocate(B2)
    deallocate(IPIV)
 endsubroutine
+
+!==========================================================================
+!> E10e-d-13: store the wake segment length along the wake-age direction
+!! (segment k between r(k) and r(k+1) at each span station) for the strain core
+!! update of the next wake step. Called at the end of FVW_UpdateStates so that
+!! the stored length always matches the wake state from which the next wake
+!! step starts (including over-cycling interpolation and boundary mappings).
+subroutine FVW_StoreWakeSegLen(p, x, m)
+   type(FVW_ParameterType),         intent(in   ) :: p              !< Parameters
+   type(FVW_ContinuousStateType),   intent(in   ) :: x              !< States
+   type(FVW_MiscVarType),           intent(inout) :: m              !< Misc
+   integer(IntKi) :: iW, iSpn, k, kEnd
+   real(ReKi), dimension(3) :: drv
+   real(ReKi) :: l
+   do iW=1,p%nWings
+      if (allocated(m%W(iW)%lprev_NW)) then
+         m%W(iW)%lprev_NW = 0.0_ReKi
+         kEnd = min(m%nNW, size(m%W(iW)%lprev_NW,2), size(x%W(iW)%r_NW,3)-1)
+         do k=p%iNWStart, kEnd
+            do iSpn=1,p%W(iW)%nSpan
+               drv(1:3) = x%W(iW)%r_NW(1:3,iSpn,k+1) - x%W(iW)%r_NW(1:3,iSpn,k)
+               l = sqrt(sum(drv*drv))
+               if (l > 1.0e-6_ReKi .and. l < 1.0e4_ReKi) m%W(iW)%lprev_NW(iSpn,k) = l
+            end do
+         end do
+      end if
+      if (allocated(m%W(iW)%lprev_FW)) then
+         m%W(iW)%lprev_FW = 0.0_ReKi
+         kEnd = min(m%nFW, size(m%W(iW)%lprev_FW,2), size(x%W(iW)%r_FW,3)-1)
+         do k=1, kEnd
+            do iSpn=1,FWnSpan
+               drv(1:3) = x%W(iW)%r_FW(1:3,iSpn,k+1) - x%W(iW)%r_FW(1:3,iSpn,k)
+               l = sqrt(sum(drv*drv))
+               if (l > 1.0e-6_ReKi .and. l < 1.0e4_ReKi) m%W(iW)%lprev_FW(iSpn,k) = l
+            end do
+         end do
+      end if
+   end do
+end subroutine FVW_StoreWakeSegLen
+
+!==========================================================================
+!> E10e-d-13: QBlade VortexLine::Update core-radius law, one call per wake step.
+!! Using the previous-step segment length l_old (m%W%lprev_*) and the just
+!! convected length l_new:
+!!    strain   = (l_new - l_old)/l_old
+!!    rc_new^2 = (rc_old^2 + 4 alpha nu_eff dt)/(1 + strain)
+!!             = (rc_old^2 + 4 alpha nu_eff dt) * l_old/l_new
+!! where nu_eff is the d-11 vortex-Re closure (delta = 1 + a1|Gamma|/nu).
+!! Strain is symmetric: stretching suppresses growth, contraction boosts it; the
+!! existing core is also rescaled by the stretch (rc^2 * l = const). The strain
+!! factor is guarded to [0.1, 10]. Panels without a valid previous length (newly
+!! born / degenerate) fall back to strain = 0 (pure diffusion).
+subroutine FVW_ApplyStrainCoreUpdate(p, x, m, ErrStat, ErrMsg)
+   type(FVW_ParameterType),         intent(in   ) :: p              !< Parameters
+   type(FVW_ContinuousStateType),   intent(inout) :: x              !< States
+   type(FVW_MiscVarType),           intent(inout) :: m              !< Misc
+   integer(IntKi),                  intent(  out) :: ErrStat        !< Error status
+   character(*),                    intent(  out) :: ErrMsg         !< Error message
+   integer(IntKi) :: iW, iSpn, iComp, k, kEnd
+   real(ReKi) :: lNew, lOld, strain, strainFac, facRamp, GamP, EVeff, diff, rc, rc2
+   real(ReKi), parameter :: StrainFacMin = 0.1_ReKi
+   real(ReKi), parameter :: StrainFacMax = 10.0_ReKi
+   real(ReKi), parameter :: CoreSpreadRampNW = 4
+   real(ReKi), dimension(3) :: drv
+   ErrStat = ErrID_None
+   ErrMsg  = ""
+   do iW=1,p%nWings
+      kEnd = min(m%nNW, size(x%W(iW)%Eps_NW,3), size(m%W(iW)%lprev_NW,2))
+      do k=p%iNWStart+1, kEnd
+         facRamp = min(1.0_ReKi, real(k-p%iNWStart+1,ReKi)/real(CoreSpreadRampNW,ReKi))
+         do iSpn=1,p%W(iW)%nSpan
+            if (k+1 <= size(x%W(iW)%r_NW,3)) then
+               drv(1:3) = x%W(iW)%r_NW(1:3,iSpn,k+1) - x%W(iW)%r_NW(1:3,iSpn,k)
+               lNew = sqrt(sum(drv*drv))
+            else
+               lNew = 0.0_ReKi
+            end if
+            lOld = m%W(iW)%lprev_NW(iSpn,k)
+            if (lNew > 1.0e-6_ReKi .and. lOld > 1.0e-6_ReKi .and. lNew < 1.0e4_ReKi .and. lOld < 1.0e4_ReKi) then
+               strain = (lNew - lOld)/lOld
+               strainFac = min(StrainFacMax, max(StrainFacMin, 1.0_ReKi/(1.0_ReKi+strain)))
+            else
+               strainFac = 1.0_ReKi
+            end if
+            GamP   = abs(x%W(iW)%Gamma_NW(iSpn,k))
+            EVeff  = 1.0_ReKi + CoreSpreadReA1*GamP/p%KinVisc
+            diff   = facRamp*4.0_ReKi*CoreSpreadAlpha*EVeff*p%KinVisc*real(p%DTfvw,ReKi)
+            do iComp=1,3
+               rc  = max(x%W(iW)%Eps_NW(iComp,iSpn,k), 1.0e-4_ReKi)
+               rc2 = max((rc*rc + diff)*strainFac, 1.0e-8_ReKi)
+               x%W(iW)%Eps_NW(iComp,iSpn,k) = sqrt(rc2)
+            end do
+         end do
+      end do
+      kEnd = min(m%nFW, size(x%W(iW)%Eps_FW,3), size(m%W(iW)%lprev_FW,2))
+      do k=1, kEnd
+         do iSpn=1,FWnSpan
+            if (k+1 <= size(x%W(iW)%r_FW,3)) then
+               drv(1:3) = x%W(iW)%r_FW(1:3,iSpn,k+1) - x%W(iW)%r_FW(1:3,iSpn,k)
+               lNew = sqrt(sum(drv*drv))
+            else
+               lNew = 0.0_ReKi
+            end if
+            lOld = m%W(iW)%lprev_FW(iSpn,k)
+            if (lNew > 1.0e-6_ReKi .and. lOld > 1.0e-6_ReKi .and. lNew < 1.0e4_ReKi .and. lOld < 1.0e4_ReKi) then
+               strain = (lNew - lOld)/lOld
+               strainFac = min(StrainFacMax, max(StrainFacMin, 1.0_ReKi/(1.0_ReKi+strain)))
+            else
+               strainFac = 1.0_ReKi
+            end if
+            GamP   = abs(x%W(iW)%Gamma_FW(iSpn,k))
+            EVeff  = 1.0_ReKi + CoreSpreadReA1*GamP/p%KinVisc
+            diff   = 4.0_ReKi*CoreSpreadAlpha*EVeff*p%KinVisc*real(p%DTfvw,ReKi)
+            do iComp=1,3
+               rc  = max(x%W(iW)%Eps_FW(iComp,iSpn,k), 1.0e-4_ReKi)
+               rc2 = max((rc*rc + diff)*strainFac, 1.0e-8_ReKi)
+               x%W(iW)%Eps_FW(iComp,iSpn,k) = sqrt(rc2)
+            end do
+         end do
+      end do
+   end do
+end subroutine FVW_ApplyStrainCoreUpdate
 
 end module FVW_Subs

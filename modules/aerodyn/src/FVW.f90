@@ -268,6 +268,9 @@ subroutine FVW_InitMiscVars( p, m, ErrStat, ErrMsg )
       call AllocAry( m%dxdt%W(iW)%r_FW , 3   ,  FWnSpan+1 , p%nFWMax+1, 'r FW dxdt'  , ErrStat2, ErrMsg2);call SetErrStat(ErrStat2, ErrMsg2, ErrStat,ErrMsg,RoutineName); m%dxdt%W(iW)%r_FW = -999999_ReKi;
       call AllocAry( m%dxdt%W(iW)%Eps_NW, 3  ,  p%W(iW)%nSpan    ,p%nNWMax  , 'Eps NW dxdt', ErrStat2, ErrMsg2);call SetErrStat(ErrStat2, ErrMsg2, ErrStat,ErrMsg,RoutineName); m%dxdt%W(iW)%Eps_NW = -999999_ReKi;
       call AllocAry( m%dxdt%W(iW)%Eps_FW, 3  ,  FWnSpan    ,p%nFWMax  , 'Eps FW dxdt', ErrStat2, ErrMsg2);call SetErrStat(ErrStat2, ErrMsg2, ErrStat,ErrMsg,RoutineName); m%dxdt%W(iW)%Eps_FW = -999999_ReKi;
+      ! E10e-d-13: previous wake-step segment lengths for the strain core law
+      call AllocAry( m%W(iW)%lprev_NW, p%W(iW)%nSpan, p%nNWMax, 'lprev NW', ErrStat2, ErrMsg2);call SetErrStat(ErrStat2, ErrMsg2, ErrStat,ErrMsg,RoutineName); m%W(iW)%lprev_NW = 0.0_ReKi;
+      call AllocAry( m%W(iW)%lprev_FW, FWnSpan, p%nFWMax, 'lprev FW', ErrStat2, ErrMsg2);call SetErrStat(ErrStat2, ErrMsg2, ErrStat,ErrMsg,RoutineName); m%W(iW)%lprev_FW = 0.0_ReKi;
 
       ! Wind set to 0. TODO check if -99999 works now
       !NOTE: We do not have the windspeed until after the FVW initialization (IfW is not initialized until after AD15)
@@ -702,6 +705,12 @@ subroutine FVW_UpdateStates( t, n, u, utimes, p, x, xd, z, OtherState, AFInfo, m
       else  
          call SetErrStat(ErrID_Fatal,'Invalid time integration method:'//Num2LStr(p%IntMethod),ErrStat,ErrMsg,'FVW_UpdateState') 
       end if
+      ! E10e-d-13 (QBlade VortexLine::Update): apply the discrete strain core update once
+      ! per wake step, using the segment lengths at the start of the step (lprev, stored
+      ! at the end of the previous FVW_UpdateStates) and at the end of the step (x now).
+      if (p%WakeRegMethod==idRegStretching) then
+         call FVW_ApplyStrainCoreUpdate(p, x, m, ErrStat2, ErrMsg2); if(Failed()) return
+      endif
       ! We extend the wake length, i.e. we emit a new panel of vorticity at the TE
       ! NOTE: this will be rolled back if UpdateState is called at the same starting time again
       call PrepareNextTimeStep()
@@ -798,6 +807,12 @@ subroutine FVW_UpdateStates( t, n, u, utimes, p, x, xd, z, OtherState, AFInfo, m
    ! set the wind points required for t+p%DTaero timestep
    CALL SetRequestedWindPoints(m%r_wind, x, p, m)
 
+   ! E10e-d-13: record the segment lengths of the current wake state for the next
+   ! step's QBlade-style strain update (done after all maps/over-cycling interpolation)
+   if (p%WakeRegMethod==idRegStretching) then
+      call FVW_StoreWakeSegLen(p, x, m)
+   endif
+
    if (m%FirstCall) then
       m%FirstCall=.False.
    endif
@@ -868,11 +883,8 @@ subroutine FVW_CalcContStateDeriv( t, u, p, x, xd, z, OtherState, m, dxdt, ErrSt
    ! --- E10e-d-8 far-wake diffusion parameters ---------------------------------
    real(ReKi), parameter :: CoreSpreadCapRatio = 8.0_ReKi ! cap = ratio * |V| * DTfvw (panel spacing)
    integer(IntKi), parameter :: CoreSpreadRampNW = 4      ! panels over which growth ramps in
-   real(ReKi), parameter :: CoreSpreadReA1 = 6.5e-5_ReKi  ! E10e-d-11: core growth vs vortex Re (Bhagwat/Leishman)
    real(ReKi)           :: rc, rc_max, taper, facRamp, Vmag
    real(ReKi)           :: GamP, EVeff, viscLoc               ! E10e-d-11
-   real(ReKi)           :: l_curr, l_ref, strainFac          ! E10e-d-12 strain proxy
-   real(ReKi), dimension(3) :: drv
    integer(IntKi)       :: iComp, iSpn, kNWEnd, kFWEnd
    real(ReKi)           :: UiScale  ! Scale induced velocity from full to 0 in frozen wake
    real(ReKi), dimension(3) :: VmeanFWFree, VmeanNW, VmeanNWFree ! Mean velocity of the near wake and far wake
@@ -1042,88 +1054,24 @@ subroutine FVW_CalcContStateDeriv( t, u, p, x, xd, z, OtherState, m, dxdt, ErrSt
       enddo
 
    else if (p%WakeRegMethod==idRegStretching) then
-      ! --- E10e-d-12: strain-integrated core growth (OpenCOPTER / Bhagwat-Leishman) ---
-      ! OpenCOPTER wake.d:1236-1247 marches the strain exposure
-      !     phi  = phi + dt*(l_0/l)*|omega|
-      !     rc^2 = r_0^2 + 4 alpha_l nu delta phi/|omega|,  delta = 1 + a1|Gamma|/nu
-      ! Differentiated in time:
-      !     drc/dt = 2 alpha_l nu delta (l_0/l)/rc
-      ! i.e. the Re-closed eddy viscosity of d-11 is multiplied by the strain ratio
-      ! l_0/l: a filament being stretched (l > l_0) has its core growth suppressed.
-      ! OLAF does not store the previous-step segment length l_0; the in-situ proxy
-      ! used here is the neighbour segment one age position closer to the rotor:
-      !     l_0(k) ~ l(k-1),  strain = l(k-1)/l(k),  one-sided clamp [0.1, 1.0]
-      !     (suppression only; see branch comment).
-      ! Panels whose two bounding segments are degenerate (coincident nodes, nullified
-      ! FW seed panel) fall back to strain = 1 (no strain claim).
+      ! --- E10e-d-13: QBlade-style per-segment strain core law (discrete per wake step) ---
+      ! The core radius is NOT integrated here as a continuous state. Following
+      ! QBlade (VortexLine::StoreInitialState + VortexLine::Update, qblade_2.0.4
+      ! VortexLine.cpp:66-73), the wake step stores the segment length and core radius at
+      ! the start of the step and applies once per wake step:
+      !     strain   = (l_new - l_old)/l_old
+      !     rc_new^2 = (rc_old^2 + 4 alpha nu_eff dt) / (1 + strain)
+      !              = (rc_old^2 + 4 alpha nu_eff dt) * l_old/l_new
+      ! i.e. diffusion is suppressed on stretched filaments, boosted on contracting
+      ! ones (symmetric strain), and the existing core is rescaled with the stretch
+      ! (rc^2 * l = const, vortex-tube volume conservation).
+      ! The update is done in FVW_UpdateStates right after the position integration
+      ! (FVW_ApplyStrainCoreUpdate); l_old is the per-segment stored length
+      ! (m%W%lprev_NW / lprev_FW, filled by FVW_StoreWakeSegLen at the end of every
+      ! FVW_UpdateStates). The Re-closed eddy viscosity of d-11 (a1=6.5e-5) is kept.
       do iW=1,p%nWings
-         kNWEnd = min(m%nNW+1, size(x%W(iW)%Eps_NW,3), size(m%W(iW)%Vwnd_NW,3))
-         do k=p%iNWStart, kNWEnd
-            facRamp = min(1.0_ReKi, real(k-p%iNWStart+1,ReKi)/real(CoreSpreadRampNW,ReKi))
-            do iSpn=1,p%W(iW)%nSpan
-               GamP    = abs(x%W(iW)%Gamma_NW(iSpn,k))
-               EVeff   = 1.0_ReKi + CoreSpreadReA1*GamP/p%KinVisc
-               viscLoc = 2.0_ReKi * CoreSpreadAlpha * EVeff * p%KinVisc
-               if (k+1 <= size(x%W(iW)%r_NW,3)) then
-                  drv(1:3) = x%W(iW)%r_NW(1:3,iSpn,k+1) - x%W(iW)%r_NW(1:3,iSpn,k)
-                  l_curr = sqrt(sum(drv*drv))
-               else
-                  l_curr = 0.0_ReKi
-               endif
-               if (k > 1) then
-                  drv(1:3) = x%W(iW)%r_NW(1:3,iSpn,k) - x%W(iW)%r_NW(1:3,iSpn,k-1)
-                  l_ref = sqrt(sum(drv*drv))
-               else
-                  l_ref = l_curr
-               endif
-               if (l_curr > 1.0e-6_ReKi .and. l_ref > 1.0e-6_ReKi .and. &
-                   l_curr > 0.25_ReKi*l_ref .and. l_ref > 0.25_ReKi*l_curr) then
-                  ! One-sided proxy: only stretched segments (l_ref/l_curr < 1) suppress core
-                  ! growth. The symmetric contraction boost (>1) is disabled because the
-                  ! spatial neighbour proxy cannot distinguish geometry-driven contraction
-                  ! from temporal contraction; the faithful symmetric law needs the
-                  ! per-segment stored l_0 state (see report §6).
-                  strainFac = min(1.0_ReKi, max(0.1_ReKi, l_ref/l_curr))
-               else
-                  strainFac = 1.0_ReKi
-               endif
-               do iComp=1,3
-                  rc = x%W(iW)%Eps_NW(iComp,iSpn,k)
-                  dxdt%W(iW)%Eps_NW(iComp,iSpn,k) = viscLoc/max(rc,1.0e-4_ReKi)*strainFac*facRamp
-               enddo
-            enddo
-         enddo
-         kFWEnd = min(m%nFW, size(x%W(iW)%Eps_FW,3), size(m%W(iW)%Vwnd_FW,3))
-         do k=1, kFWEnd
-            do iSpn=1,FWnSpan
-               GamP    = abs(x%W(iW)%Gamma_FW(iSpn,k))
-               EVeff   = 1.0_ReKi + CoreSpreadReA1*GamP/p%KinVisc
-               viscLoc = 2.0_ReKi * CoreSpreadAlpha * EVeff * p%KinVisc
-               if (k+1 <= size(x%W(iW)%r_FW,3)) then
-                  drv(1:3) = x%W(iW)%r_FW(1:3,iSpn,k+1) - x%W(iW)%r_FW(1:3,iSpn,k)
-                  l_curr = sqrt(sum(drv*drv))
-               else
-                  l_curr = 0.0_ReKi
-               endif
-               if (k > 1) then
-                  drv(1:3) = x%W(iW)%r_FW(1:3,iSpn,k) - x%W(iW)%r_FW(1:3,iSpn,k-1)
-                  l_ref = sqrt(sum(drv*drv))
-               else
-                  l_ref = l_curr
-               endif
-               if (l_curr > 1.0e-6_ReKi .and. l_ref > 1.0e-6_ReKi .and. &
-                   l_curr > 0.25_ReKi*l_ref .and. l_ref > 0.25_ReKi*l_curr) then
-                  ! One-sided proxy: suppression only, no contraction boost (see NW branch)
-                  strainFac = min(1.0_ReKi, max(0.1_ReKi, l_ref/l_curr))
-               else
-                  strainFac = 1.0_ReKi
-               endif
-               do iComp=1,3
-                  rc = x%W(iW)%Eps_FW(iComp,iSpn,k)
-                  dxdt%W(iW)%Eps_FW(iComp,iSpn,k) = viscLoc/max(rc,1.0e-4_ReKi)*strainFac
-               enddo
-            enddo
-         enddo
+         dxdt%W(iW)%Eps_NW(1:3, :, :)=0.0_ReKi
+         dxdt%W(iW)%Eps_FW(1:3, :, :)=0.0_ReKi
       enddo
    else if (p%WakeRegMethod==idRegAge) then
       visc_fact = 2.0_ReKi * CoreSpreadAlpha * p%CoreSpreadEddyVisc * p%KinVisc
