@@ -871,6 +871,8 @@ subroutine FVW_CalcContStateDeriv( t, u, p, x, xd, z, OtherState, m, dxdt, ErrSt
    real(ReKi), parameter :: CoreSpreadReA1 = 6.5e-5_ReKi  ! E10e-d-11: core growth vs vortex Re (Bhagwat/Leishman)
    real(ReKi)           :: rc, rc_max, taper, facRamp, Vmag
    real(ReKi)           :: GamP, EVeff, viscLoc               ! E10e-d-11
+   real(ReKi)           :: l_curr, l_ref, strainFac          ! E10e-d-12 strain proxy
+   real(ReKi), dimension(3) :: drv
    integer(IntKi)       :: iComp, iSpn, kNWEnd, kFWEnd
    real(ReKi)           :: UiScale  ! Scale induced velocity from full to 0 in frozen wake
    real(ReKi), dimension(3) :: VmeanFWFree, VmeanNW, VmeanNWFree ! Mean velocity of the near wake and far wake
@@ -1040,7 +1042,89 @@ subroutine FVW_CalcContStateDeriv( t, u, p, x, xd, z, OtherState, m, dxdt, ErrSt
       enddo
 
    else if (p%WakeRegMethod==idRegStretching) then
-      ! TODO
+      ! --- E10e-d-12: strain-integrated core growth (OpenCOPTER / Bhagwat-Leishman) ---
+      ! OpenCOPTER wake.d:1236-1247 marches the strain exposure
+      !     phi  = phi + dt*(l_0/l)*|omega|
+      !     rc^2 = r_0^2 + 4 alpha_l nu delta phi/|omega|,  delta = 1 + a1|Gamma|/nu
+      ! Differentiated in time:
+      !     drc/dt = 2 alpha_l nu delta (l_0/l)/rc
+      ! i.e. the Re-closed eddy viscosity of d-11 is multiplied by the strain ratio
+      ! l_0/l: a filament being stretched (l > l_0) has its core growth suppressed.
+      ! OLAF does not store the previous-step segment length l_0; the in-situ proxy
+      ! used here is the neighbour segment one age position closer to the rotor:
+      !     l_0(k) ~ l(k-1),  strain = l(k-1)/l(k),  one-sided clamp [0.1, 1.0]
+      !     (suppression only; see branch comment).
+      ! Panels whose two bounding segments are degenerate (coincident nodes, nullified
+      ! FW seed panel) fall back to strain = 1 (no strain claim).
+      do iW=1,p%nWings
+         kNWEnd = min(m%nNW+1, size(x%W(iW)%Eps_NW,3), size(m%W(iW)%Vwnd_NW,3))
+         do k=p%iNWStart, kNWEnd
+            facRamp = min(1.0_ReKi, real(k-p%iNWStart+1,ReKi)/real(CoreSpreadRampNW,ReKi))
+            do iSpn=1,p%W(iW)%nSpan
+               GamP    = abs(x%W(iW)%Gamma_NW(iSpn,k))
+               EVeff   = 1.0_ReKi + CoreSpreadReA1*GamP/p%KinVisc
+               viscLoc = 2.0_ReKi * CoreSpreadAlpha * EVeff * p%KinVisc
+               if (k+1 <= size(x%W(iW)%r_NW,3)) then
+                  drv(1:3) = x%W(iW)%r_NW(1:3,iSpn,k+1) - x%W(iW)%r_NW(1:3,iSpn,k)
+                  l_curr = sqrt(sum(drv*drv))
+               else
+                  l_curr = 0.0_ReKi
+               endif
+               if (k > 1) then
+                  drv(1:3) = x%W(iW)%r_NW(1:3,iSpn,k) - x%W(iW)%r_NW(1:3,iSpn,k-1)
+                  l_ref = sqrt(sum(drv*drv))
+               else
+                  l_ref = l_curr
+               endif
+               if (l_curr > 1.0e-6_ReKi .and. l_ref > 1.0e-6_ReKi .and. &
+                   l_curr > 0.25_ReKi*l_ref .and. l_ref > 0.25_ReKi*l_curr) then
+                  ! One-sided proxy: only stretched segments (l_ref/l_curr < 1) suppress core
+                  ! growth. The symmetric contraction boost (>1) is disabled because the
+                  ! spatial neighbour proxy cannot distinguish geometry-driven contraction
+                  ! from temporal contraction; the faithful symmetric law needs the
+                  ! per-segment stored l_0 state (see report §6).
+                  strainFac = min(1.0_ReKi, max(0.1_ReKi, l_ref/l_curr))
+               else
+                  strainFac = 1.0_ReKi
+               endif
+               do iComp=1,3
+                  rc = x%W(iW)%Eps_NW(iComp,iSpn,k)
+                  dxdt%W(iW)%Eps_NW(iComp,iSpn,k) = viscLoc/max(rc,1.0e-4_ReKi)*strainFac*facRamp
+               enddo
+            enddo
+         enddo
+         kFWEnd = min(m%nFW, size(x%W(iW)%Eps_FW,3), size(m%W(iW)%Vwnd_FW,3))
+         do k=1, kFWEnd
+            do iSpn=1,FWnSpan
+               GamP    = abs(x%W(iW)%Gamma_FW(iSpn,k))
+               EVeff   = 1.0_ReKi + CoreSpreadReA1*GamP/p%KinVisc
+               viscLoc = 2.0_ReKi * CoreSpreadAlpha * EVeff * p%KinVisc
+               if (k+1 <= size(x%W(iW)%r_FW,3)) then
+                  drv(1:3) = x%W(iW)%r_FW(1:3,iSpn,k+1) - x%W(iW)%r_FW(1:3,iSpn,k)
+                  l_curr = sqrt(sum(drv*drv))
+               else
+                  l_curr = 0.0_ReKi
+               endif
+               if (k > 1) then
+                  drv(1:3) = x%W(iW)%r_FW(1:3,iSpn,k) - x%W(iW)%r_FW(1:3,iSpn,k-1)
+                  l_ref = sqrt(sum(drv*drv))
+               else
+                  l_ref = l_curr
+               endif
+               if (l_curr > 1.0e-6_ReKi .and. l_ref > 1.0e-6_ReKi .and. &
+                   l_curr > 0.25_ReKi*l_ref .and. l_ref > 0.25_ReKi*l_curr) then
+                  ! One-sided proxy: suppression only, no contraction boost (see NW branch)
+                  strainFac = min(1.0_ReKi, max(0.1_ReKi, l_ref/l_curr))
+               else
+                  strainFac = 1.0_ReKi
+               endif
+               do iComp=1,3
+                  rc = x%W(iW)%Eps_FW(iComp,iSpn,k)
+                  dxdt%W(iW)%Eps_FW(iComp,iSpn,k) = viscLoc/max(rc,1.0e-4_ReKi)*strainFac
+               enddo
+            enddo
+         enddo
+      enddo
    else if (p%WakeRegMethod==idRegAge) then
       visc_fact = 2.0_ReKi * CoreSpreadAlpha * p%CoreSpreadEddyVisc * p%KinVisc
       ! --- Method 1, use d(rc^2)/dt = 4 k 

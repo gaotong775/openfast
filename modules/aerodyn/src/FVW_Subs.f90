@@ -38,7 +38,7 @@ module FVW_SUBS
    integer(IntKi), parameter :: idRegAgeCapped  = 4
    ! E10e-d-11: age law whose eddy viscosity follows the vortex Reynolds number (no free EV)
    integer(IntKi), parameter :: idRegAgeRe      = 5
-   integer(IntKi), parameter, dimension(4) :: idRegMethodVALID      = (/idRegConstant,idRegAge,idRegAgeCapped,idRegAgeRe/)
+   integer(IntKi), parameter, dimension(5) :: idRegMethodVALID      = (/idRegConstant,idRegStretching,idRegAge,idRegAgeCapped,idRegAgeRe/)
    ! Regularization determination method
    integer(IntKi), parameter :: idRegDeterConstant  = 0
    integer(IntKi), parameter :: idRegDeterAuto      = 1
@@ -1440,7 +1440,7 @@ subroutine FVW_InitRegularization(x, p, m, ErrStat, ErrMsg)
 
       if (p%RegDeterMethod==idRegDeterConstant) then
          ! Constant reg param throughout the wake
-         if (p%WakeRegMethod==idRegAge .or. p%WakeRegMethod==idRegAgeCapped .or. p%WakeRegMethod==idRegAgeRe) then ! NOTE: age method implies a division by rc
+         if (p%WakeRegMethod==idRegAge .or. p%WakeRegMethod==idRegAgeCapped .or. p%WakeRegMethod==idRegAgeRe .or. p%WakeRegMethod==idRegStretching) then ! NOTE: age method implies a division by rc
             ! E9d: only guard against a zero/negative core; do not silently raise a user-provided
             ! small core (e.g. 1 mm) to 1 cm, which produced a 10x load jump at t=0.
             p%WingRegParam=max(1.0e-4_ReKi, p%WingRegParam)
